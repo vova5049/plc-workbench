@@ -6,26 +6,38 @@ no write, no STOP/RUN. `params-decode` and `retain-compare` work offline.
 
 ## Header fields
 
-Little-endian 16-bit words. Evidence level `single_sample_gx_oracle`: one CPU 3.11 header
-compared with the GX Works2 FX Parameter dialog of the project read from the same CPU.
+Little-endian 16-bit words. Evidence levels:
 
-| Offset | Field | Encoding |
-|---|---|---|
-| 0x00 | Memory capacity | thousands of steps (16 → 16000) |
-| 0x02 | Program checksum | sum16 maintained by the CPU (see layout checks) |
-| 0x04–0x07 | not mapped | zero in the sample |
-| 0x08–0x2F | Title (PLC Name) | ASCII, space padded |
-| 0x30 / 0x32 | M latch start / end | bit address `0x800 + n` |
-| 0x34 / 0x36 | S latch start / end | bit address `n` |
-| 0x38 / 0x3A | C 16-bit latch start / end | bit address `0xE00 + n` |
-| 0x3C / 0x3E | C 32-bit latch start / end | bit address `0xE00 + n` |
-| 0x40 / 0x42 | D latch start / end | byte offset `2 × n` |
-| 0x44–0x5B | not mapped | zero/default in the sample: comment and file-register capacity, battery-less mode, modem, RUN terminal, CH1/CH2 settings are expected here or elsewhere |
+- **sample**: one CPU 3.11 header compared with the GX Works2 FX Parameter dialog of the
+  project read from that CPU;
+- **static**: layout derived offline from the GX Works2 parameter converter (both directions,
+  common format to CPU format and back), without running it or copying it;
+- **hypothesis**: position known, name or meaning not confirmed by a non-default sample.
 
-The decoder refuses values outside the GX latch-setting ranges (M 0–1023, S 0–999,
-C16 0–199, C32 200–255, D 0–511), an end before its start, an odd D offset and a
-non-ASCII title. A refusal means "unknown encoding", not "invalid PLC". How the header
-encodes "no latch range" is not known yet.
+| Offset | Field | Encoding | Evidence |
+|---|---|---|---|
+| 0x00 | Memory capacity | code 2/4/8/16/32/64 = thousands of steps; other codes refused | static + sample |
+| 0x02 | Program checksum | sum16 maintained by the CPU (see layout checks) | static + sample |
+| 0x04 | Item of unknown meaning | 16-bit, reported as `item_0x04` | static |
+| 0x08–0x0F | Protection field | 8 bytes, spaces when blank; GX reads it separately before a program read. Likely the keyword | hypothesis |
+| 0x10–0x2F | Title (PLC Name) | 32 ASCII bytes, space padded | static + sample |
+| 0x30 / 0x32 | M latch start / end | bit address `0x800 + n` | static + sample |
+| 0x34 / 0x36 | S latch start / end | `n` | static + sample |
+| 0x38 / 0x3A | C 16-bit latch start / end | bit address `0xE00 + n` | static + sample |
+| 0x3C / 0x3E | C 32-bit latch start / end | bit address `0xE00 + n` | static + sample |
+| 0x40 / 0x42 | D latch start / end | byte offset `2 × n` | static + sample |
+| 0x44 / 0x48 / 0x4C | Area offsets | computed from capacity and the block counts | static |
+| 0x46 / 0x4A / 0x4E | Block counts: comments / file registers / special function | byte value | static position, names hypothesis |
+| 0x50 | PLC System(1) | bit 7 RUN-terminal input enabled, bits 0–3 its X number; bits 8–11 modem index; bit 12 or 14 (converter variant) a flag, likely battery-less mode | static |
+| 0x52 | CH1 communication format | D8120-style word (b0 data bits, b1–2 parity, b3 stop bits, b4–7 baud, high byte flags); 0 = not configured | static |
+| 0x54 / 0x55 | CH1 station / timeout bytes | byte values | hypothesis |
+| 0x06–0x07, 0x56–0x5B | not written by the converter | raw | — |
+
+The decoder refuses an unknown capacity code, latch values outside the GX latch-setting
+ranges (M 0–1023, S 0–999, C16 0–199, C32 200–255, D 0–511), an end before its start, an
+odd D offset and a non-ASCII title. A refusal means "unknown encoding", not "invalid PLC".
+It warns when the protection field is not blank and when a PLC System(1) flag is set,
+because battery-less mode would change what survives a power loss.
 
 ## Latched values
 

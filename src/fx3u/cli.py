@@ -361,6 +361,7 @@ def main():
                 print(json.dumps({'values': len(report['values']), 'spans': report['spans'],
                                   'not_supported': [f"{u['kind']}{u['start']}-{u['end']}"
                                                     for u in report['not_supported']],
+                                  'warnings': report['parameters']['warnings'],
                                   'run': report['run']}))
             elif args.command == 'monitor':
                 from .devices import monitor

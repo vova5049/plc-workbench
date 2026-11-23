@@ -17,7 +17,7 @@ DEFAULT_LATCH = {'M': {'start': 500, 'end': 1023}, 'S': {'start': 500, 'end': 99
 def synthetic_header(latch=DEFAULT_LATCH, steps=8, title=b'BENCH'):
     data = bytearray(92)
     struct.pack_into('<HH', data, 0, steps, 0x1234)
-    data[0x08:0x30] = title.ljust(40, b' ')
+    data[0x08:0x30] = b' ' * 8 + title.ljust(32, b' ')
     return params.encode_latch(bytes(data), latch)
 
 
@@ -27,8 +27,11 @@ def test_decode_default_ranges_and_raw_unmapped():
     assert info['memory_capacity_steps'] == 8000
     assert info['checksum_sum16'] == 0x1234
     assert info['title'] == 'BENCH'
-    assert info['unmapped_hex'] == {'0x04': '00' * 4, '0x44': '00' * 24}
-    assert info['evidence_level'] == 'single_sample_gx_oracle'
+    assert info['unmapped_hex'] == {'0x06': '00' * 2, '0x56': '00' * 6}
+    assert info['protection_field']['blank'] and info['warnings'] == []
+    assert info['ch1'] == {'configured': False, 'raw': 0}
+    assert info['plc_system_1']['run_terminal_input'] is None
+    assert info['evidence_level'] == 'static_layout_single_sample'
 
 
 def test_decode_observed_word_encoding():
@@ -48,11 +51,33 @@ def test_unknown_encodings_refused(offset, value):
         params.decode_parameters(bytes(header))
 
 
+def test_system_ch1_and_warnings():
+    header = bytearray(synthetic_header())
+    header[0x08:0x10] = b'KEYWORD1'
+    struct.pack_into('<HH', header, 0x50, 0x1000 | 0x0300 | 0x80 | 0x5, 0x0089 | 0x0006)
+    header[0x54:0x56] = bytes([3, 10])
+    info = params.decode_parameters(bytes(header))
+    system = info['plc_system_1']
+    assert system['run_terminal_enabled'] and system['run_terminal_input'] == 'X5'
+    assert system['modem_index'] == 3 and system['flag_bit12'] and not system['flag_bit14']
+    ch1 = info['ch1']
+    assert (ch1['data_bits'], ch1['parity'], ch1['stop_bits'], ch1['baud']) == (8, 'even', 2, 9600)
+    assert (ch1['station_byte'], ch1['timeout_byte']) == (3, 10)
+    assert len(info['warnings']) == 2 and not info['protection_field']['blank']
+
+
+def test_unknown_capacity_code_refused():
+    header = bytearray(synthetic_header())
+    struct.pack_into('<H', header, 0, 3)
+    with pytest.raises(ValueError):
+        params.decode_parameters(bytes(header))
+
+
 def test_wrong_length_and_non_ascii_title_refused():
     with pytest.raises(ValueError):
         params.decode_parameters(bytes(91))
     header = bytearray(synthetic_header())
-    header[0x08] = 0xFF
+    header[0x10] = 0xFF
     with pytest.raises(ValueError):
         params.decode_parameters(bytes(header))
 
