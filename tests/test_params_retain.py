@@ -270,7 +270,7 @@ def test_retain_ranges_lists_parameter_and_fixed_ranges(tmp_path, capsys):
     assert t['map'] == 'qualified'
     by = {s['kind']: s for s in retain.plan(params.decode_parameters(synthetic_header()))[0]}
     assert (by['T_retentive']['area'], by['T_retentive']['address'], by['T_retentive']['bytes']) == (0, 0x1000 + 492, 20)
-    assert info['battery_less_candidate'] is False
+    assert info['battery_less_drive'] is False
     header = tmp_path / 'header.bin'
     header.write_bytes(synthetic_header())
     import sys
@@ -466,3 +466,16 @@ def test_legacy_counter_write_window_refused_before_io():
                        (0x1000, bytes(4)), (0x0C00, bytes(68))]:
         with pytest.raises(ValueError):
             NoIO().write_legacy_counter32(addr, data)
+
+
+def test_bench_sample_header_battery_less_title_and_ranges():
+    """Bytes of the 2026-11-23 GX sample (title, M600-700, D0-511, Battery Less Drive)."""
+    header = bytearray(synthetic_header({**DEFAULT_LATCH, 'M': {'start': 600, 'end': 700},
+                                         'D': {'start': 0, 'end': 511}}))
+    header[0x10:0x30] = b'SAMPLE-2 TEST'.ljust(32)
+    struct.pack_into('<H', header, 0x50, 0x4000)
+    info = params.decode_parameters(bytes(header))
+    assert info['title'] == 'SAMPLE-2 TEST' and info['plc_system_1']['battery_less_drive']
+    assert info['latch']['M'] == {'start': 600, 'end': 700} and info['latch']['D'] == {'start': 0, 'end': 511}
+    assert any('Battery Less Drive' in w for w in info['warnings'])
+    assert retain.ranges(info)['battery_less_drive'] is True

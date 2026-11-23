@@ -28,7 +28,7 @@ Little-endian 16-bit words. Evidence levels:
 | 0x40 / 0x42 | D latch start / end | byte offset `2 × n` | static + sample |
 | 0x44 / 0x48 / 0x4C | Area offsets | computed from capacity and the block counts | static |
 | 0x46 / 0x4A / 0x4E | Block counts: comments / file registers / special function | byte value | static position, names hypothesis |
-| 0x50 | PLC System(1) | bit 7 RUN-terminal input enabled, bits 0–3 its X number; bits 8–11 modem index; bit 12 or 14 (converter variant) a flag, likely battery-less mode | static |
+| 0x50 | PLC System(1) | bit 7 RUN-terminal input enabled, bits 0–3 its X number; bits 8–11 modem index; **bit 14 Battery Less Drive** (bench sample); bit 12 other converter variant, not confirmed | bit 14: GX sample; rest static |
 | 0x52 | CH1 communication format | D8120-style word (b0 data bits, b1–2 parity, b3 stop bits, b4–7 baud, high byte flags); 0 = not configured | static |
 | 0x54 / 0x55 | CH1 station / timeout bytes | byte values | hypothesis |
 | 0x06–0x07, 0x56–0x5B | not written by the converter | raw | — |
@@ -78,7 +78,7 @@ not include C200–C255; `retain-dump` reads them through the legacy map.
 
 `fx3u retain-ranges` lists which devices are retentive now: the parameter latch ranges
 (source `parameters`) and these fixed ranges (source `fixed`), each with its map status,
-plus the battery-less candidate flag from PLC System(1).
+plus Battery Less Drive from PLC System(1).
 
 All test writes were reset to 0; a full `retain-dump` afterwards matched the earlier dump
 for every common value, and every new S/R value was 0. Area 0 below `0x0400` also holds a
@@ -116,3 +116,15 @@ failure paths are covered by host tests with injected faults.
 
 Parameter writes, comments, keyword protection and memory
 cassette detection.
+
+## Second parameter sample (bench, 2026-11-23)
+
+With the owner's consent GX wrote a sample (title `SAMPLE-2 TEST`, M latch 600–700, D latch
+0–511, Battery Less Drive on). `fx3u params` decoded every changed field; Battery Less Drive
+is bit 14 of the PLC System(1) word. The word at 0x02 did not change, so it belongs to the
+program checksum, not to the parameters. The original parameters were written back and the
+header was byte-identical to the one read before the test.
+
+**Lesson:** at STOP→RUN the CPU clears devices outside the latch ranges. With the narrower
+sample range M513/M518/M520/M524 were cleared; `retain-restore` brought them back from the
+dump taken before the test (STOP 0.24 s). Take a `retain-dump` before any parameter change.

@@ -162,3 +162,12 @@ R100, D7000 and C230 were given test values and `retain-restore --execute` resto
 baseline: 3 frames (`E16`, `E10`, legacy `1`), STOP 0.44 s, back to RUN. A full
 `retain-dump` afterwards equalled the baseline; no error. After a GX session the first
 exchange can also be a stray ACK instead of data; a second connection worked.
+
+## <a id="param_sample_20261123"></a>GX parameter write — sample and observed sequence, 2026-11-23
+
+Passive trace of GX *Write to PLC → Parameter* (owner consent): after status reads and the
+protection-field read, GX asked for STOP, wrote the whole 92-byte header with `E1` at
+`0x18000`, sent a short command `E67` (ACK), wrote the word at `0x18002` again with its
+current value, sent one further `EE`-prefixed command (ACK) and RUN. The meaning of `E67` and
+of the `EE` command is not established. The sample and its reversal are described in
+docs/parameters.md (*Second parameter sample*).

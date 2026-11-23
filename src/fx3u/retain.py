@@ -70,8 +70,8 @@ def ranges(params):
     """Which devices are retentive now: parameter latch ranges plus fixed CPU ranges.
 
     Each entry gives its source, whether retain-dump reads it, and the map status. A
-    battery-less candidate flag in PLC System(1) is reported because it can make the
-    CPU drop latched values at power loss."""
+    Battery Less Drive in PLC System(1) is reported because it can make the CPU
+    drop latched values at power loss."""
     spans = {s['kind']: s for s in plan(params)[0]}
     out = []
     for kind, rng in params['latch'].items():
@@ -89,7 +89,7 @@ def ranges(params):
                     'source': 'fixed', 'retain_dump': 'yes', 'map': span['map']})
     system = params['plc_system_1']
     return {'ranges': out,
-            'battery_less_candidate': bool(system['flag_bit12'] or system['flag_bit14']),
+            'battery_less_drive': system['battery_less_drive'],
             'warnings': params['warnings']}
 
 

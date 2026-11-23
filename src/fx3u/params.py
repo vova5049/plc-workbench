@@ -87,9 +87,10 @@ def decode_parameters(header):
             'run_terminal_enabled': bool(system & 0x80),
             'run_terminal_input': f'X{system & 0xF:o}' if system & 0x80 else None,
             'modem_index': system >> 8 & 0xF,
+            'battery_less_drive': bool(system & 0x4000),
             'flag_bit12': bool(system & 0x1000), 'flag_bit14': bool(system & 0x4000),
-            'evidence': 'static; battery-less flag is bit 12 or bit 14 depending on converter '
-                        'variant, not confirmed for this CPU'},
+            'evidence': 'battery-less drive = bit 14: GX sample on the bench CPU 2026-11-23; '
+                        'bit 12 is the other converter variant, meaning not confirmed'},
         'ch1': _ch1(word(0x52), header[0x54], header[0x55]),
         'unmapped_hex': {f'0x{a:02X}': header[a:b].hex() for a, b in UNMAPPED},
         'evidence_level': EVIDENCE,
@@ -97,8 +98,11 @@ def decode_parameters(header):
     warnings = []
     if not info['protection_field']['blank']:
         warnings.append('protection field is not blank: a keyword may be set')
-    if system & 0x5000:
-        warnings.append('a PLC System(1) flag is set (battery-less mode candidate): '
+    if system & 0x4000:
+        warnings.append('Battery Less Drive is set in PLC System(1): '
+                        'latched values may not survive power loss')
+    elif system & 0x1000:
+        warnings.append('PLC System(1) bit 12 is set (battery-less mode candidate): '
                         'latched values may not survive power loss')
     info['warnings'] = warnings
     return info
