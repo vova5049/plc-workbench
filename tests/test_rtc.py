@@ -120,3 +120,23 @@ def test_cli_read_dry_run_and_adjust(monkeypatch, tmp_path, capsys):
                           '--adjust', '600', '--execute'])
     out = json.loads(capsys.readouterr().out)
     assert out['ok'] and out['after']['datetime'].startswith('2026-11-23T23:11:5')
+
+
+@pytest.mark.parametrize('year', [100, 1979])
+def test_decode_refuses_impossible_year(year):
+    raw = bytearray(BENCH)
+    raw[10:12] = year.to_bytes(2, 'little')
+    with pytest.raises(rtc.ClockError):
+        rtc.decode(bytes(raw))
+
+
+@pytest.mark.parametrize('text', ['2026-12-24T18:00:00+01:00', 'tomorrow', '2100-01-01T00:00:00'])
+def test_cli_time_checked_before_port(monkeypatch, tmp_path, capsys, text):
+    def no_port(*a):
+        raise AssertionError('port opened')
+    monkeypatch.setattr(Session, 'open', no_port)
+    with pytest.raises(SystemExit):
+        run_cli(monkeypatch, ['rtc-set', '--port', 'M', '--wire-log', str(tmp_path / 'w.jsonl'),
+                              '--time', text])
+    assert json.loads(capsys.readouterr().out)['ok'] is False
+    assert not (tmp_path / 'w.jsonl').exists()

@@ -6,6 +6,8 @@ year, day of week 0 = Sunday) after checking M8018 (clock present), and reports 
 
 `fx3u rtc-set --port --wire-log (--pc-time | --time ISO | --adjust SECONDS) [--execute]`
 sets the clock in RUN, without STOP. Without `--execute` it only shows the frames.
+`--time` is local time without a time zone, 1980–2079; it is checked before the port is
+opened. A year register of 100–1979 is reported as a clock error.
 
 Sequence (passive trace of GX Works2 *Online → Set Clock* on the bench CPU 3.11):
 

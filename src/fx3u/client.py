@@ -54,6 +54,10 @@ def data_bytes(rx, count):
     return result
 
 
+class NakError(ValueError):
+    """The CPU answered NAK (0x15). Other unexpected bytes raise plain ValueError."""
+
+
 class Session:
     """One lock per serial handle. Do not share an adapter with another process."""
     def __init__(self, port, log=None):
@@ -95,12 +99,13 @@ class Session:
         for attempt in range(attempts):
             try:
                 return self.ack(b'\x05')
-            except ValueError as exc:
-                if 'NAK' not in str(exc) or attempt == attempts - 1:
+            except NakError:
+                if attempt == attempts - 1:
                     raise
                 time.sleep(retry_delay)
 
     def exchange(self, tx):
+        """Send ``tx`` and return the reply; raise NakError for NAK (0x15) only."""
         with self.lock:
             rx, error = bytearray(), None
             start = time.time_ns()
@@ -125,6 +130,8 @@ class Session:
                         raise ValueError('Oversized response')
                     rx.extend(exact(2))
                     payload(rx)
+                elif rx == b'\x15':
+                    raise NakError('NAK/unexpected reply: 15')
                 elif rx != b'\x06':
                     raise ValueError(f'NAK/unexpected reply: {rx.hex()}')
                 return bytes(rx)

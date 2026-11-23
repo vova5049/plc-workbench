@@ -149,6 +149,13 @@ def main():
             cmd.add_argument('--leave-stopped', action='store_true', help='Verify the image and leave CPU in STOP, including recovery; no automatic RUN')
             cmd.add_argument('--pad-to-region', action='store_true', help='Explicitly replace the rest of the selected region with 0xFF for a short extended image')
     args = p.parse_args()
+    if args.command == 'rtc-set' and args.time:   # before any port is opened
+        from . import rtc
+        try:
+            args.time = rtc.parse_local_time(args.time)
+        except rtc.ClockError as exc:
+            print(json.dumps({'ok': False, 'error': str(exc)}))
+            raise SystemExit(2)
     if args.command in ('watch','monitor'):
         import math
         if not 1 <= args.count <= 10000 or not math.isfinite(args.interval) or args.interval < 0:
@@ -429,7 +436,7 @@ def main():
                     if args.pc_time:
                         target = dt.datetime.now
                     elif args.time:
-                        fixed = dt.datetime.fromisoformat(args.time)
+                        fixed = args.time
                         target = lambda: fixed
                     else:
                         base = dt.datetime.fromisoformat(current['datetime'])
@@ -461,8 +468,15 @@ def main():
                 print(json.dumps(info))
             elif args.command == 'retain-dump':
                 from . import retain
-                args.out_dir.mkdir(parents=True, exist_ok=False)
+                from .params import decode_parameters
+                if args.out_dir.exists():
+                    p.error(f'{args.out_dir} exists; retain-dump needs a new directory')
                 header = session.read_header()
+                try:                       # refuse before any output directory is created
+                    retain.plan(decode_parameters(header))
+                except ValueError as exc:
+                    p.error(str(exc))
+                args.out_dir.mkdir(parents=True, exist_ok=False)
                 (args.out_dir/'header.bin').write_bytes(header)
                 try:
                     report, raw, _ = retain.dump(session, header)

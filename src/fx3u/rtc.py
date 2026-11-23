@@ -34,6 +34,8 @@ def special_bit(session, number):
 def decode(raw):
     words = [int.from_bytes(raw[i:i + 2], 'little') for i in range(0, 14, 2)]
     values = dict(zip(FIELDS, words))
+    if 100 <= values['year'] < 1980:
+        raise ClockError(f"Year register {values['year']} is neither 2-digit nor 1980 or later")
     four_digit = values['year'] >= 1980
     year = values['year'] if four_digit else (1900 if values['year'] >= 80 else 2000) + values['year']
     try:
@@ -43,6 +45,19 @@ def decode(raw):
         raise ClockError(f'Clock registers do not form a date: {values}') from exc
     return {'registers': values, 'year_digits': 4 if four_digit else 2,
             'datetime': when.isoformat(), 'weekday_ok': (when.isoweekday() % 7) == values['weekday']}
+
+
+def parse_local_time(text):
+    """ISO local date and time for --time; a time zone or a value out of range is refused."""
+    try:
+        when = dt.datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise ClockError(f'--time is not an ISO date and time: {text}') from exc
+    if when.tzinfo is not None:
+        raise ClockError('--time must be local time without a time zone')
+    if not 1980 <= when.year <= 2079:
+        raise ClockError('FX3U clock covers 1980-2079')
+    return when.replace(microsecond=0)
 
 
 def encode(when, year_digits):

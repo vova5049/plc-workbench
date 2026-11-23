@@ -230,6 +230,14 @@ def test_cli_params_unknown_encoding_exits_nonzero(monkeypatch, tmp_path, capsys
     assert json.loads(capsys.readouterr().out)['decoded'] is False
 
 
+def test_cli_retain_dump_refuses_before_creating_out_dir(monkeypatch, tmp_path):
+    monkeypatch.setattr(Session, 'open', lambda *args: Memory(bytes(92)))
+    with pytest.raises(SystemExit) as exc:
+        run_cli(monkeypatch, ['retain-dump', '--port', 'MOCK', '--wire-log',
+                              str(tmp_path / 'r.jsonl'), '--out-dir', str(tmp_path / 'out')])
+    assert exc.value.code == 2 and not (tmp_path / 'out').exists()
+
+
 def test_qualified_bounds_and_beyond():
     spans = retain.plan(params.decode_parameters(synthetic_header(
         {**DEFAULT_LATCH, 'D': {'start': 100, 'end': 399}})))[0]
@@ -261,6 +269,14 @@ def test_handshake_retries_once_after_nak(replies, ok):
         with pytest.raises(ValueError):
             session.handshake(retry_delay=0)
     assert len(session.port.written) == min(len(replies), 3)
+
+
+@pytest.mark.parametrize('reply', [b'\x41', b'\x00'])
+def test_handshake_does_not_retry_other_bytes(reply):
+    session = Session(HandshakePort([reply, b'\x06']))
+    with pytest.raises(ValueError, match='unexpected reply'):
+        session.handshake(retry_delay=0)
+    assert len(session.port.written) == 1
 
 
 @pytest.mark.parametrize('addr,count', [(0x84F4, 1), (0x84F0, 5), (0x87FE, 2), (0x99C9, 2), (0, 0), (0, 255), (-1, 2)])
