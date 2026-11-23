@@ -241,22 +241,40 @@ class Session:
             raise ValueError('Outside qualified program region')
         self.ack(frame(f'E1{BASE+offset:05X}{len(data):02X}{data.hex().upper()}'))
 
-    # Online program change (GX ProgramRandomRunWriteFX model): same-size patches of at most
-    # 5 words, written in RUN. docs/online-change.md.
-    PATCH_UNIT = 10
-
-    def _patch_range(self, offset, count):
-        if offset % 2 or not 1 <= count <= self.PATCH_UNIT or count % 2 \
-                or offset < 0 or offset + count > self.region_size:
-            raise ValueError('Outside qualified program patch range')
+    # Online program change, as GX Works2 does it (passive trace 2026-11-23, docs/online-change.md):
+    # F8 reads the END address, FC replaces a block (old length -> new length) and the CPU moves
+    # the rest of the program; M8105 is ON while the CPU applies it.
+    EDIT_UNIT = 64
+    STATUS_BITS = {8000: 0x000, 8018: 0x012, 8019: 0x013, 8105: 0x069}
 
     def read_program(self, offset, count):
-        self._patch_range(offset, count)
+        if offset % 2 or not 1 <= count <= BLOCK or offset < 0 or offset + count > self.region_size:
+            raise ValueError('Outside qualified program region')
         return data_bytes(self.exchange(frame(f'E0{BASE+offset:05X}{count:02X}')), count)
 
-    def write_program(self, offset, data):
-        self._patch_range(offset, len(data))
-        self.ack(frame(f'E1{BASE+offset:05X}{len(data):02X}{bytes(data).hex().upper()}'))
+    def program_end(self):
+        """Byte offset of END in the running program (F8 answers its address)."""
+        address = int(payload(self.exchange(frame('F8'))).decode('ascii'), 16)
+        if not BASE <= address < BASE + self.region_size or (address - BASE) % 2:
+            raise ValueError('END address outside the program region')
+        return address - BASE
+
+    def replace_program(self, offset, old_length, data):
+        """FC: replace old_length bytes at offset with data (length may differ)."""
+        if offset % 2 or old_length % 2 or len(data) % 2 or offset < 0 \
+                or not 2 <= old_length <= self.EDIT_UNIT or not 2 <= len(data) <= self.EDIT_UNIT \
+                or offset + max(old_length, len(data)) > self.region_size:
+            raise ValueError('Outside qualified online edit range')
+        self.ack(frame(f'FC{BASE+offset:05X}{old_length:04X}{len(data):04X}{bytes(data).hex().upper()}'))
+
+    def status_bit(self, number):
+        """F501 status read of one special M bit (observed: M8000, M8018, M8019, M8105)."""
+        if number not in self.STATUS_BITS:
+            raise ValueError('Special bit not observed')
+        state = payload(self.exchange(frame(f'F501{self.STATUS_BITS[number]:03X}60')))
+        if state not in (b'0', b'1'):
+            raise ValueError('Unknown bit state')
+        return state == b'1'
 
     def running(self):
         state = payload(self.exchange(frame('F50100060')))

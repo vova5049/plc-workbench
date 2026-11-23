@@ -1,20 +1,32 @@
-# Online program change (not qualified)
+# Online program change
 
-`fx3u online-change IMAGE --expected-sha256 --port --wire-log --out-dir` reads the live
-program and plans a change in RUN. Plan only; `--execute` also needs `--unqualified`.
+`fx3u online-change IMAGE --expected-sha256 SHA --port --wire-log --out-dir [--execute]`
+changes the program in RUN, without STOP. Without `--execute` it reads the live program and
+shows the planned frame only.
 
-Model (static reading of the GX Works2 FX communication unit): 1–32 same-size patches of
-at most 5 words; for each patch GX reads the current words, refuses when they differ, writes
-the new words and reads them back. No STOP, no length change. GX uses an `EE`-prefixed
-write instead of `E1` only when D8394/D8395 report a flash memory variant; the bench CPU
-(D8003 = 0x10 built-in memory, D8394 = 1) takes the `E1` path.
+Protocol (passive trace of a GX Works2 ladder *online program change*, bench CPU 3.11,
+2026-11-23):
 
-Own safety rule: patches after the running END go first; at most one patch may touch the
-executed program, so the switch is one write frame (`--allow-non-atomic` lifts this).
-Any read-back mismatch writes back the old words, last patch first.
+1. `F8` answers the address of END in the running program (5 hex digits);
+2. `FC` + address (5 hex) + old length (4 hex) + new length (4 hex) + new bytes replaces one
+   block; the length may change, the CPU moves the rest of the program;
+3. M8105 (write during RUN) is ON until the CPU has applied it (`F501` status read);
+4. `F8` answers the new END address; the block is read back.
 
-**Bench result (2026-11-23):** appending `LD M8000 / OUT M255` over the NOPs after END was
-one 6-byte patch. The CPU acknowledged the `E1` frame in RUN but the words did not change;
-the tool detected the read-back mismatch, wrote the old words back and the program SHA was
-unchanged (RUN, no error). A step GX performs before this call is still unknown. Next step:
-passive trace of a GX ladder-editor *online program change*.
+The tool sends one `FC` frame: from the first instruction that differs to the last one.
+When the change touches END it starts one instruction earlier and keeps END inside the
+block, as GX does (the bench frame was byte-identical to GX's). Block limit: 64 bytes
+(larger changes: `deploy`). Before the frame: live SHA equals `--expected-sha256`, END
+address and old bytes as planned. After it: M8105 OFF, new END address, full program
+read-back equal to the candidate; otherwise the reverse `FC` frame is sent.
+
+A plain extended write `E1` into the program area in RUN is acknowledged but not applied;
+the CPU needs `FC`.
+
+Evidence (bench, 2026-11-23): GX appended `LD M8000 / OUT M255`; the program read back
+equalled the toolkit's own encoding. The toolkit removed the rung, appended it again
+(M255 0 → ON) and removed it again; each time RUN, no error, program SHA as planned.
+The final program equals the one before the test.
+
+Not covered: GX also writes its project metadata into CPU memory during an online change;
+the toolkit does not.

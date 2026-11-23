@@ -1,106 +1,125 @@
-"""Online program change: same-size patches of the program region written in RUN.
+"""Online program change in RUN, the way GX Works2 does it.
 
-Model: GX Works2 FX communication unit, export ProgramRandomRunWriteFX (static reading,
-ECUNIT_PLC_FX.dll, 2026-11-23). GX sends 1..32 patches of at most 5 words; for each patch
-it reads the current words, refuses when they differ from the expected old words, writes
-the new words and reads them back. There is no STOP and no length change.
+Passive trace of a GX Works2 ladder *online program change* on the bench CPU 3.11
+(2026-11-23) showed:
 
-This module adds one rule of its own. Patches that lie after the END of the running
-program are not executed, so they are written first. At most one patch may touch the
-executed program, so the switch to the new program is a single write frame. A plan with
-more than one such patch is refused unless the caller allows a non-atomic change
-(GX itself writes them one by one).
+1. ``F8`` returns the address of END in the running program;
+2. GX reads the words around the change;
+3. ``FC`` + address (5 hex) + old length (4 hex) + new length (4 hex) + new bytes replaces
+   one block; the length may change and the CPU moves the rest of the program;
+4. M8105 (write during RUN) is ON until the CPU has applied it;
+5. ``F8`` again returns the new END address; GX reads the block back.
+
+There is no STOP. The tool replaces exactly one block, from the first instruction that
+differs to the last one, so the switch is one frame. Before the frame it checks the live
+program against --expected-sha256 and the END address; after it, it reads the whole
+program back. If the result differs, it sends the reverse FC frame.
 """
 import json
+import time
 
-from .client import digest  # noqa: F401  (re-exported for callers)
+from .client import digest
 from .experimental_codec import assemble, disassemble
 
-UNIT, MAX_PATCHES = 10, 32
+UNIT = 64
 
 
 class OnlineChangeRefused(ValueError):
     pass
 
 
-def end_offset(image):
-    """Byte offset of the END instruction (the executed program is image[:end + 2])."""
+def _layout(image):
+    """(END offset, instruction start offsets up to and including END)."""
     try:
-        instructions = disassemble(image)
-        _, mapping = assemble(instructions, limit=len(image))
+        _, mapping = assemble(disassemble(image), limit=len(image))
     except ValueError as exc:
         raise OnlineChangeRefused(f'Image does not decode: {exc}') from exc
-    ends = [row['step'] for row in mapping if row['instruction'] == 'END']
-    if not ends:
-        raise OnlineChangeRefused('No END instruction')
-    return 2 * ends[0]
+    starts = [2 * row['step'] for row in mapping]
+    return starts[-1], starts
 
 
-def plan(current, candidate, *, allow_non_atomic=False):
+def end_offset(image):
+    return _layout(image)[0]
+
+
+def plan(current, candidate):
     if len(candidate) < len(current):
         candidate = candidate + b'\xff' * (len(current) - len(candidate))
     if len(candidate) != len(current):
         raise OnlineChangeRefused('Candidate is longer than the program region')
-    old_end, new_end = end_offset(current), end_offset(candidate)
-    patches, i = [], 0
-    while i < len(current):
-        if current[i:i + 2] == candidate[i:i + 2]:
-            i += 2
-            continue
-        j = i
-        while j < len(current) and j - i < UNIT and current[j:j + 2] != candidate[j:j + 2]:
-            j += 2
-        patches.append({'offset': i, 'old': current[i:j].hex(), 'new': candidate[i:j].hex(),
-                        'executed': i <= old_end})
-        i = j
-    if not patches:
+    old_end, old_starts = _layout(current)
+    new_end, new_starts = _layout(candidate)
+    if candidate[new_end + 2:].strip(b'\xff'):
+        raise OnlineChangeRefused('Candidate has data after END')
+    old, new = current[:old_end + 2], candidate[:new_end + 2]
+    if old == new:
         raise OnlineChangeRefused('Candidate equals the current program')
-    if len(patches) > MAX_PATCHES:
-        raise OnlineChangeRefused(f'{len(patches)} patches; GX limit is {MAX_PATCHES} - use deploy')
-    executed = [p for p in patches if p['executed']]
-    if len(executed) > 1 and not allow_non_atomic:
-        raise OnlineChangeRefused(f'{len(executed)} patches touch the executed program; '
-                                  'the change would not be a single write (use deploy)')
-    ordered = [p for p in patches if not p['executed']] + executed
+    prefix = 0
+    while prefix < min(len(old), len(new)) and old[prefix] == new[prefix]:
+        prefix += 1
+    common = sorted(set(old_starts) & set(new_starts))
+    start = max(b for b in common if b <= prefix)
+    suffix = 0
+    while suffix < min(len(old), len(new)) - start and old[-1 - suffix] == new[-1 - suffix]:
+        suffix += 1
+    tails = ({len(old) - b for b in old_starts} & {len(new) - b for b in new_starts}) | {0}
+    tail = max(t for t in tails if t <= suffix and len(old) - t > start and len(new) - t > start)
+    if len(old) - tail == old_end:
+        tail = 0                                  # GX keeps END inside the block
+    if tail == 0 and start > 0:                   # and starts one instruction earlier
+        start = common[common.index(start) - 1]
+    old_block, new_block = old[start:len(old) - tail], new[start:len(new) - tail]
+    if len(old_block) > UNIT or len(new_block) > UNIT:
+        raise OnlineChangeRefused(f'Change of {len(old_block)} -> {len(new_block)} bytes; '
+                                  f'online limit here is {UNIT} bytes (use deploy)')
     return {'current_sha256': digest(current), 'candidate_sha256': digest(candidate),
             'old_end_offset': old_end, 'new_end_offset': new_end,
-            'patches': ordered, 'atomic': len(executed) <= 1, 'temporary_stop': False}, candidate
+            'offset': start, 'old': old_block.hex(), 'new': new_block.hex(),
+            'frame': f"FC{0x1805C + start:05X}{len(old_block):04X}{len(new_block):04X}{new_block.hex().upper()}",
+            'temporary_stop': False}, candidate
 
 
-def execute(session, expected_sha256, candidate, out_dir, *, allow_non_atomic=False):
+def _apply(session, offset, old_block, new_block, timeout=5.0):
+    session.replace_program(offset, len(old_block), new_block)
+    deadline = time.monotonic() + timeout
+    while session.status_bit(8105):
+        if time.monotonic() >= deadline:
+            raise OnlineChangeRefused('M8105 stayed ON')
+        time.sleep(.1)
+
+
+def execute(session, expected_sha256, candidate, out_dir):
     out_dir.mkdir(parents=True, exist_ok=False)
     with session.lock:
         current = session.image()
         (out_dir / 'before.bin').write_bytes(current)
         if digest(current) != expected_sha256:
             raise OnlineChangeRefused('Live program differs from --expected-sha256')
-        change, candidate = plan(current, candidate, allow_non_atomic=allow_non_atomic)
+        change, candidate = plan(current, candidate)
         (out_dir / 'plan.json').write_text(json.dumps(change, indent=2) + '\n', encoding='utf-8')
-        header_before, was_running = session.read_header(), session.running()
-        written, error = [], None
+        if session.program_end() != change['old_end_offset']:
+            raise OnlineChangeRefused('END address of the running program differs from the image')
+        old, new = bytes.fromhex(change['old']), bytes.fromhex(change['new'])
+        if session.read_program(change['offset'], len(old)) != old:
+            raise OnlineChangeRefused('Program changed since planning')
+        was_running, error = session.running(), None
         try:
-            for patch in change['patches']:
-                old, new = bytes.fromhex(patch['old']), bytes.fromhex(patch['new'])
-                if session.read_program(patch['offset'], len(old)) != old:
-                    raise OnlineChangeRefused(f"Words at {patch['offset']} changed since planning")
-                session.write_program(patch['offset'], new)
-                written.append(patch)
-                if session.read_program(patch['offset'], len(new)) != new:
-                    raise OnlineChangeRefused(f"Read-back mismatch at {patch['offset']}")
-        except Exception as exc:  # roll back what was written, last patch first
+            _apply(session, change['offset'], old, new)
+            if session.program_end() != change['new_end_offset']:
+                raise OnlineChangeRefused('END address after the change is not the planned one')
+            after = session.image()
+            if after != candidate:
+                raise OnlineChangeRefused('Program read-back differs from the candidate')
+        except Exception as exc:
             error = str(exc)
-            for patch in reversed(written):
-                session.write_program(patch['offset'], bytes.fromhex(patch['old']))
-        after = session.image()
+            if session.read_program(change['offset'], len(new)) == new:
+                _apply(session, change['offset'], new, old)
+            after = session.image()
         (out_dir / 'after.bin').write_bytes(after)
-        target = current if error else candidate
-        report = {'ok': error is None and after == candidate, 'error': error,
-                  'rolled_back': bool(error), 'patches_written': len(written),
-                  'after_sha256': digest(after), 'after_matches_target': after == target,
+        report = {'ok': error is None, 'error': error, 'rolled_back': error is not None,
+                  'after_sha256': digest(after),
+                  'after_matches_target': after == (current if error else candidate),
                   'run_before': was_running, 'run_after': session.running(),
-                  'header_checksum_before': header_before[2:4].hex(),
-                  'header_checksum_after': session.read_header()[2:4].hex(),
-                  'lowest_error_relay': session.diagnostics()['lowest_error_relay'],
-                  'plan': change}
+                  'lowest_error_relay': session.diagnostics()['lowest_error_relay'], 'plan': change}
         (out_dir / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
         return report

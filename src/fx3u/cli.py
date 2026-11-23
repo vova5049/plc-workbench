@@ -96,8 +96,8 @@ def main():
     rc.add_argument('after', type=Path)
     for name in ('status', 'diagnostics', 'watch', 'monitor', 'device-write', 'dump', 'compare', 'deploy',
                  'params', 'retain-dump', 'retain-restore', 'rtc-read', 'rtc-set', 'online-change'):
-        helps = {'online-change': 'Patch the program in RUN (same size, at most 5 words per patch, '
-                                  'one patch in executed code); plan only unless --execute',
+        helps = {'online-change': 'Change the program in RUN with one FC block replace (GX online '
+                                  'program change); plan only unless --execute',
                  'rtc-read': 'Read-only: real-time clock D8013-D8019 with M8018/M8019',
                  'rtc-set': 'Set the real-time clock in RUN (M8015 hold, D8013-D8019, release); '
                             'plan only unless --execute',
@@ -121,10 +121,6 @@ def main():
             cmd.add_argument('--expected-sha256', required=True, help='SHA256 of the live program before the change')
             cmd.add_argument('--out-dir', type=Path, required=True)
             cmd.add_argument('--execute', action='store_true', help='Without this flag only read and plan')
-            cmd.add_argument('--allow-non-atomic', action='store_true',
-                             help='Allow more than one patch in executed code (GX behaviour)')
-            cmd.add_argument('--unqualified', action='store_true',
-                             help='Required with --execute: the bench CPU ignored E1 program writes in RUN')
         if name == 'rtc-set':
             when = cmd.add_mutually_exclusive_group(required=True)
             when.add_argument('--pc-time', action='store_true', help='Local time of this computer when sent')
@@ -411,15 +407,10 @@ def main():
                         current = session.image()
                         if digest(current) != args.expected_sha256:
                             raise online.OnlineChangeRefused('Live program differs from --expected-sha256')
-                        change, _ = online.plan(current, candidate, allow_non_atomic=args.allow_non_atomic)
+                        change, _ = online.plan(current, candidate)
                         print(json.dumps({'dry_run': True, **change}))
                         return
-                    if not args.unqualified:
-                        raise online.OnlineChangeRefused(
-                            'Not qualified: the bench CPU ACKed E1 program writes in RUN but did not '
-                            'apply them (docs/online-change.md); add --unqualified to try anyway')
-                    report = online.execute(session, args.expected_sha256, candidate, args.out_dir,
-                                            allow_non_atomic=args.allow_non_atomic)
+                    report = online.execute(session, args.expected_sha256, candidate, args.out_dir)
                 except online.OnlineChangeRefused as exc:
                     print(json.dumps({'ok': False, 'refused': str(exc)}))
                     raise SystemExit(2)

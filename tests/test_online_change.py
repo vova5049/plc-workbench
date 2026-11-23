@@ -1,4 +1,4 @@
-"""Online program change: plan rules and execution against a fake program memory."""
+"""Online program change (FC block replace) against a fake CPU that moves the program."""
 import threading
 
 import pytest
@@ -7,7 +7,7 @@ from fx3u import online
 from fx3u.client import Session, frame
 from fx3u.experimental_codec import assemble, parse_il
 
-SIZE = 64
+SIZE, BASE = 96, 0x1805C
 
 
 def image(text):
@@ -15,14 +15,14 @@ def image(text):
     return data + b'\xff' * (SIZE - len(data))
 
 
-BASE_IL = 'LD M0\nOUT M1\nLD M2\nOUT M3\nEND'
-PLUS_IL = 'LD M0\nOUT M1\nLD M2\nOUT M3\nLD M8000\nOUT M255\nEND'
+BASE_IL = 'LD M0\nOUT M1\nLD M2\nMOV K234 D101\nEND'
+PLUS_IL = 'LD M0\nOUT M1\nLD M2\nMOV K234 D101\nLD M8000\nOUT M255\nEND'
 
 
-class Program(Session):
-    def __init__(self, data, corrupt_after=None):
+class Cpu(Session):
+    def __init__(self, data, ignore_fc=False):
         self.lock = threading.RLock()
-        self.memory, self.writes, self.corrupt_after = bytearray(data), [], corrupt_after
+        self.memory, self.frames, self.ignore_fc = bytearray(data), [], ignore_fc
         self._program_size = SIZE
 
     def image(self):
@@ -30,18 +30,21 @@ class Program(Session):
 
     def exchange(self, tx):
         body = tx[1:-3].decode()
-        if body == 'E0180005C':
-            return frame((b'\x08\x00\x34\x12' + bytes(88)).hex().upper())
+        self.frames.append(body)
+        if body == 'F8':
+            return frame(f'{BASE + online.end_offset(bytes(self.memory)):05X}')
+        if body.startswith('F501069'):
+            return frame('0')
         if body.startswith('E0'):
-            off, count = int(body[2:7], 16) - 0x1805C, int(body[7:9], 16)
+            off, count = int(body[2:7], 16) - BASE, int(body[7:9], 16)
             return frame(self.memory[off:off + count].hex().upper())
-        if body.startswith('E1'):
-            off, count = int(body[2:7], 16) - 0x1805C, int(body[7:9], 16)
-            data = bytes.fromhex(body[9:])
-            self.writes.append((off, data))
-            if self.corrupt_after is not None and len(self.writes) == self.corrupt_after:
-                data = bytes(len(data))
-            self.memory[off:off + count] = data
+        if body.startswith('FC'):
+            off, old, new = int(body[2:7], 16) - BASE, int(body[7:11], 16), int(body[11:15], 16)
+            data = bytes.fromhex(body[15:])
+            assert len(data) == new
+            if not self.ignore_fc:
+                rest = self.memory[off + old:]
+                self.memory[off:] = (data + rest)[:SIZE - off].ljust(SIZE - off, b'\xff')
             return b'\x06'
         raise AssertionError(body)
 
@@ -52,59 +55,56 @@ class Program(Session):
         return {'lowest_error_relay': None}
 
 
-def test_plan_appends_rung_as_one_executed_patch():
+def test_plan_matches_gx_frame_shape():
     change, _ = online.plan(image(BASE_IL), image(PLUS_IL))
-    assert change['atomic'] and len(change['patches']) == 1 and change['patches'][0]['executed']
-    assert change['new_end_offset'] > change['old_end_offset']
+    # GX: the block starts one instruction before END and keeps END inside
+    assert change['old'].endswith('0f00') and change['new'].endswith('ffc80f00')
+    assert len(bytes.fromhex(change['new'])) - len(bytes.fromhex(change['old'])) == 4
+    back, _ = online.plan(image(PLUS_IL), image(BASE_IL))
+    assert back['old'] == change['new'] and back['new'] == change['old']
 
 
-def test_plan_refuses_two_executed_patches_unless_allowed():
-    other = image('LD M5\nOUT M1\nLD M2\nOUT M6\nEND')
-    with pytest.raises(online.OnlineChangeRefused):
-        online.plan(image(BASE_IL), other)
-    change, _ = online.plan(image(BASE_IL), other, allow_non_atomic=True)
-    assert not change['atomic']
-
-
-def test_plan_writes_unexecuted_words_first_and_splits_by_five_words():
-    long_il = 'LD M0\nOUT M1\nLD M2\nOUT M3\n' + 'LD M8000\nOUT M255\n' * 6 + 'END'
-    change, _ = online.plan(image(BASE_IL), image(long_il))
-    flags = [p['executed'] for p in change['patches']]
-    assert flags[-1] and not any(flags[:-1])
-    assert all(len(bytes.fromhex(p['new'])) <= 10 for p in change['patches'])
-
-
-def test_plan_refuses_identical_and_undecodable():
+def test_plan_refuses_identical_undecodable_and_large():
     with pytest.raises(online.OnlineChangeRefused):
         online.plan(image(BASE_IL), image(BASE_IL))
     with pytest.raises(online.OnlineChangeRefused):
         online.plan(image(BASE_IL), b'\x00\x99' * (SIZE // 2))
+    big = 'LD M0\nOUT M1\n' + 'LD M8000\nOUT M255\n' * 20 + 'END'
+    with pytest.raises(online.OnlineChangeRefused):
+        online.plan(image(BASE_IL), image(big))
 
 
-def test_execute_and_revert(tmp_path):
+def test_middle_change_replaces_only_changed_instruction():
+    other = image('LD M0\nOUT M5\nLD M2\nMOV K234 D101\nEND')
+    change, _ = online.plan(image(BASE_IL), other)
+    assert change['offset'] == 2 and len(bytes.fromhex(change['old'])) == 2
+
+
+def test_execute_forward_and_back(tmp_path):
     base, plus = image(BASE_IL), image(PLUS_IL)
-    cpu = Program(base)
-    report = online.execute(cpu, online.digest(base), plus, tmp_path / 'a')
-    assert report['ok'] and cpu.image() == plus and report['patches_written'] == 1
-    report = online.execute(cpu, online.digest(plus), base, tmp_path / 'b')
-    assert report['ok'] and cpu.image() == base
+    cpu = Cpu(base)
+    assert online.execute(cpu, online.digest(base), plus, tmp_path / 'a')['ok'] and cpu.image() == plus
+    assert online.execute(cpu, online.digest(plus), base, tmp_path / 'b')['ok'] and cpu.image() == base
+    assert not any(f.startswith(('E1', 'E7', 'E8')) for f in cpu.frames)   # no STOP, no E1
 
 
 def test_execute_refuses_other_live_program(tmp_path):
     with pytest.raises(online.OnlineChangeRefused):
-        online.execute(Program(image(BASE_IL)), '00' * 32, image(PLUS_IL), tmp_path / 'a')
+        online.execute(Cpu(image(BASE_IL)), '00' * 32, image(PLUS_IL), tmp_path / 'a')
 
 
-def test_execute_rolls_back_on_readback_mismatch(tmp_path):
+def test_ignored_frame_reported_without_change(tmp_path):
     base = image(BASE_IL)
-    cpu = Program(base, corrupt_after=1)
+    cpu = Cpu(base, ignore_fc=True)
     report = online.execute(cpu, online.digest(base), image(PLUS_IL), tmp_path / 'a')
-    assert not report['ok'] and report['rolled_back'] and cpu.image() == base
+    assert not report['ok'] and report['after_matches_target'] and cpu.image() == base
 
 
-def test_patch_range_checked_before_io():
-    cpu = Program(image(BASE_IL))
-    for offset, data in ((1, b'\x00\x00'), (0, bytes(12)), (SIZE - 2, bytes(4))):
+def test_replace_range_checked_before_io():
+    cpu = Cpu(image(BASE_IL))
+    for args in ((1, 2, b'\x00\x00'), (0, 2, bytes(66)), (0, 0, b'\x00\x00')):
         with pytest.raises(ValueError):
-            cpu.write_program(offset, data)
-    assert cpu.writes == []
+            cpu.replace_program(*args)
+    with pytest.raises(ValueError):
+        cpu.status_bit(8037)
+    assert cpu.frames == []

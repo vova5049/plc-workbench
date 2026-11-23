@@ -178,7 +178,8 @@ Passive GX *Set Clock* trace and `fx3u rtc-set` on the bench CPU: M8015 hold (`E
 D8013–D8019 in one `E10` write, M8019 off. +600 s and −600 s, drift 0 s, RUN, no error.
 See docs/rtc.md.
 
-## <a id="online_change_20261123"></a>Online program change attempt, 2026-11-23
+## <a id="online_change_20261123"></a>Online program change in RUN, 2026-11-23
 
-One 6-byte `E1` program patch in RUN was acknowledged and not applied; automatic rollback,
-program SHA unchanged. See docs/online-change.md.
+`E1` into the program area in RUN: acknowledged, not applied, rolled back. Passive GX trace
+showed `F8` / `FC` / M8105; `fx3u online-change` with `FC` added and removed a rung twice in
+RUN, no error, final program equal to the one before. See docs/online-change.md.
