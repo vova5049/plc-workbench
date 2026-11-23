@@ -41,21 +41,22 @@ because battery-less mode would change what survives a power loss.
 
 ## Latched values
 
-`retain-dump` reads each latch range through the legacy device map:
+`retain-dump` reads the parameter latch ranges at the addresses GX Works2 itself uses in
+*Read from PLC → Device Memory* (extended area 0), except 32-bit counters:
 
-| Device | Base | Element |
+| Device | Read | Element |
 |---|---|---|
-| D0–D511 | 0x1000 | 2 bytes |
-| M0–M1023 | 0x0100 | 1 bit |
-| S0–S999 | 0x0000 | 1 bit |
-| C0–C199 (16-bit value) | 0x0A00 | 2 bytes |
-| C200–C255 (32-bit value) | 0x0C00 | 4 bytes |
+| D0–D511 | area 0, `0x4000` | 2 bytes |
+| M0–M1023 | area 0, `0x8800` | 1 bit |
+| S0–S999 | area 0, `0x8CE0` | 1 bit |
+| C0–C199 (16-bit value) | area 0, `0x0A00` | 2 bytes |
+| C200–C255 (32-bit value) | legacy map, `0x0C00` | 4 bytes |
 
-Qualified on the bench CPU (2026-11-23): D0–D399, M0–M1023, S0–S999, C0–C199 and
-C200–C255. Evidence: live GX Works2 monitor values equal `retain-dump` values at every
-non-zero position checked, and a GX write of S500/S999 changed exactly those two values.
-Each span is one contiguous read, so correct values at known positions confirm its base
-and stride. Spans beyond these bounds (D400–D511) are marked `unverified_map`.
+Evidence (bench CPU, 2026-11-23): GX monitor values equal `retain-dump` values at every
+non-zero position checked (D, M, C16, C32); GX writes of S500/S999 changed exactly those
+values; the passive GX read trace used the same area-0 addresses, and its data equalled
+`retain-dump`. The earlier legacy-map read (D `0x1000`, M `0x0100`, S `0x0000`) gave
+the same values for D0–D399, M0–M1023 and S0–S999.
 
 Fixed latch ranges use read-only extended device reads `E0<area>` (address 4 hex digits,
 count up to 254 B). The client accepts only windows the bench CPU answered with data:

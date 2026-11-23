@@ -1,24 +1,23 @@
 """Read-only backup and comparison of retentive (latched) device values.
 
-Ranges come from the decoded parameter header. Addresses use the legacy
-programming-port device map. Qualified bounds are listed in MAP; any span
-beyond them (for example D400..D511) is reported as ``unverified_map``.
+Ranges come from the decoded parameter header (MAP) plus the fixed CPU latch
+ranges (FIXED). Every span is read with addresses qualified on the bench CPU.
 """
 import json
 
 from .params import decode_parameters
 
-# kind: base address, bytes per element (0 = bit), highest mapped number,
-# qualified upper bound (inclusive) or -1. Bounds come from the 2026-11-23 bench
-# comparison with live GX Works2 monitor values and one S write test
-# (docs/evidence.md#address_map_20261123). Each span is one contiguous read,
-# so values at known positions confirm base and stride for the whole span.
+# Parameter latch ranges. kind: read area ('legacy' map or extended area 0), base
+# address, bytes per element (0 = bit), highest number GX allows in parameters.
+# Area-0 addresses are the ones GX Works2 reads in Read from PLC -> Device Memory
+# (docs/evidence.md#gx_read_trace_20261123); GX does not read C200-C255 there, so
+# 32-bit counters use the legacy map, qualified by GX monitor values (C235/C236).
 MAP = {
-    'D': (0x1000, 2, 511, 399),
-    'M': (0x0100, 0, 1023, 1023),
-    'S': (0x0000, 0, 999, 999),
-    'C16': (0x0A00, 2, 199, 199),
-    'C32': (0x0C00, 4, 255, 255),
+    'D': (0, 0x4000, 2, 511),
+    'M': (0, 0x8800, 0, 1023),
+    'S': (0, 0x8CE0, 0, 999),
+    'C16': (0, 0x0A00, 2, 199),
+    'C32': ('legacy', 0x0C00, 4, 255),
 }
 # Latched by the CPU regardless of parameters (FX3U documentation). Read through
 # extended device reads E0<area>, qualified on the bench CPU 2026-11-23 by GX values
@@ -42,16 +41,16 @@ def plan(params):
     ``unsupported`` stays in the report format and is empty while every range is mapped."""
     spans, unsupported = [], []
     for kind, rng in params['latch'].items():
-        base, size, top, qualified = MAP[kind]
+        area, base, size, top = MAP[kind]
         start, end = rng['start'], min(rng['end'], top)
         first = 200 if kind == 'C32' else 0
         if size:
             address, length = base + size * (start - first), size * (end - start + 1)
         else:
             address, length = base + start // 8, end // 8 - start // 8 + 1
-        spans.append({'kind': kind, 'device': kind[0], 'size': size, 'area': 'legacy',
+        spans.append({'kind': kind, 'device': kind[0], 'size': size, 'area': area,
                       'start': start, 'end': end, 'address': address, 'bytes': length,
-                      'map': 'qualified' if end <= qualified else 'unverified_map'})
+                      'map': 'qualified'})
     for kind, (device, area, base, size, start, end) in FIXED.items():
         if size:
             address, length = base + size * start, size * (end - start + 1)

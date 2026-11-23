@@ -85,11 +85,11 @@ def test_wrong_length_and_non_ascii_title_refused():
 def test_plan_addresses_qualification_and_unsupported():
     spans, unsupported = retain.plan(params.decode_parameters(synthetic_header()))
     by = {s['kind']: s for s in spans}
-    assert (by['D']['address'], by['D']['bytes'], by['D']['map']) == (0x1000 + 400, 624, 'unverified_map')
-    assert (by['M']['address'], by['M']['bytes']) == (0x100 + 62, 66)
-    assert (by['S']['address'], by['S']['bytes']) == (62, 63)
-    assert (by['C16']['address'], by['C16']['bytes']) == (0x0A00 + 200, 200)
-    assert (by['C32']['address'], by['C32']['bytes']) == (0x0C00 + 80, 144)
+    assert (by['D']['area'], by['D']['address'], by['D']['bytes']) == (0, 0x4000 + 400, 624)
+    assert (by['M']['area'], by['M']['address'], by['M']['bytes']) == (0, 0x8800 + 62, 66)
+    assert (by['S']['area'], by['S']['address'], by['S']['bytes']) == (0, 0x8CE0 + 62, 63)
+    assert (by['C16']['area'], by['C16']['address'], by['C16']['bytes']) == (0, 0x0A00 + 200, 200)
+    assert (by['C32']['area'], by['C32']['address'], by['C32']['bytes']) == ('legacy', 0x0C00 + 80, 144)
     small = retain.plan(params.decode_parameters(synthetic_header(
         {**DEFAULT_LATCH, 'D': {'start': 100, 'end': 127}, 'M': {'start': 8, 'end': 255}})))[0]
     assert {s['kind']: s['map'] for s in small}['D'] == 'qualified'
@@ -99,7 +99,7 @@ def test_plan_addresses_qualification_and_unsupported():
     assert (by['M_fixed']['address'], by['M_fixed']['bytes'], by['M_fixed']['area']) == (0x8880, 832, 0)
     assert (by['S_fixed']['address'], by['S_fixed']['bytes']) == (0x8D5D, 387)
     assert (by['R']['address'], by['R']['bytes'], by['R']['area']) == (0, 65536, 6)
-    assert all(s['map'] == 'qualified' for s in spans if s['area'] != 'legacy')
+    assert all(s['map'] == 'qualified' for s in spans)
 
 
 class Memory(Session):
@@ -108,11 +108,11 @@ class Memory(Session):
         self.lock = threading.RLock()
         self.header, self.reads = header, []
         self.memory = bytearray(0x2000)
-        struct.pack_into('<H', self.memory, 0x1000 + 2 * 210, 0xBEEF)
-        self.memory[0x100 + 500 // 8] |= 1 << (500 % 8)
-        self.memory[999 // 8] |= 1 << (999 % 8)
         struct.pack_into('<I', self.memory, 0x0C00 + 4 * 55, 70000)
         self.extended = {0: bytearray(0x10000), 6: bytearray(0x10000)}
+        struct.pack_into('<H', self.extended[0], 0x4000 + 2 * 210, 0xBEEF)
+        self.extended[0][0x8800 + 500 // 8] |= 1 << (500 % 8)
+        self.extended[0][0x8CE0 + 999 // 8] |= 1 << (999 % 8)
         struct.pack_into('<H', self.extended[0], 0x4000 + 2 * 7999, 4321)
         self.extended[0][0x8880] = 1
         self.extended[0][0x8CE0 + 4095 // 8] = 0x80
@@ -208,7 +208,7 @@ def test_qualified_bounds_and_beyond():
         {**DEFAULT_LATCH, 'D': {'start': 100, 'end': 399}})))[0]
     assert all(s['map'] == 'qualified' for s in spans)
     default = {s['kind']: s['map'] for s in retain.plan(params.decode_parameters(synthetic_header()))[0]}
-    assert default['D'] == 'unverified_map'
+    assert default['D'] == 'qualified'
 
 
 class HandshakePort:
