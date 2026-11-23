@@ -86,7 +86,13 @@ mixed-case strings and escaped quotes need separate qualification.
    retained devices and comments. Read parameters with `params` and latched values
    with `retain-dump` (both read-only; see docs/parameters.md for map qualification).
    `retain-dump` covers parameter and fixed latch ranges (incl. D512+, M1024+, S1000+, R).
-   Comments are not covered. `--full-region` requires the qualified header
+   Comments are not covered. `retain-ranges` lists what is retentive now; take a
+   `retain-dump` before any parameter change (STOP->RUN clears values outside the new
+   latch ranges). `retain-restore` writes latched values back in a short STOP.
+   `rtc-read` / `rtc-set` read and set the real-time clock in RUN (docs/rtc.md).
+   `online-change` changes the program in RUN with one FC block replace of at most
+   64 bytes, no STOP (docs/online-change.md); larger changes need `deploy`.
+   `--full-region` requires the qualified header
    and checksum; it is not a generic initializer for a new CPU.
 4. Prepare `deploy` without `--execute`, matching the candidate codec, selected
    window and expected live SHA-256. Only the explicitly authorized execution

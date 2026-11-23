@@ -479,3 +479,32 @@ def test_bench_sample_header_battery_less_title_and_ranges():
     assert info['latch']['M'] == {'start': 600, 'end': 700} and info['latch']['D'] == {'start': 0, 'end': 511}
     assert any('Battery Less Drive' in w for w in info['warnings'])
     assert retain.ranges(info)['battery_less_drive'] is True
+
+
+
+def test_restore_reports_value_changed_before_stop(tmp_path):
+    """The program changes D300 between planning and STOP: residual difference, ok False."""
+    backup = retain.load_dir(_dump_dir(tmp_path, 'b', Memory(synthetic_header())))[0]
+    cpu = _changed_cpu()
+    original = cpu.set_running
+    def stop_after_scan(run):
+        if not run:
+            struct.pack_into('<H', cpu.extended[0], 0x4000 + 2 * 300, 5)
+        original(run)
+    cpu.set_running = stop_after_scan
+    report = retain.restore(cpu, backup, tmp_path / 'r', execute=True)
+    assert report['executed'] and not report['ok'] and report['residual_differences'] == 1
+
+
+def test_restore_keeps_verified_writes_when_run_fails(tmp_path):
+    backup = retain.load_dir(_dump_dir(tmp_path, 'b', Memory(synthetic_header())))[0]
+    cpu = _changed_cpu()
+    original = cpu.set_running
+    def run_fails(run):
+        original(run)
+        if run:
+            raise ValueError('CPU state transition not confirmed')
+    cpu.set_running = run_fails
+    report = retain.restore(cpu, backup, tmp_path / 'r', execute=True)
+    assert 'not needed' in report['recovery'] and report['written_frames'] == 2
+    assert struct.unpack_from('<H', cpu.extended[0], 0x4000 + 2 * 210)[0] == 0xBEEF

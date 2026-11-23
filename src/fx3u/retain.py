@@ -266,8 +266,11 @@ def restore(session, backup, out_dir, *, execute=False, leave_stopped=False):
     before-bytes; write each frame and compare its read-back; RUN when the CPU was RUN
     (unless ``leave_stopped``). STOP therefore lasts only for the planned frames.
     Values outside the frames are not written: they equalled the backup at planning.
-    On a failure after the first write, the before-bytes of the written frames are
-    written back with read-back, then RUN. No write is retried.
+    On a failure after the first write and before the last one, the before-bytes of the
+    written frames are written back with read-back, then RUN; a failure of the return to
+    RUN alone does not undo verified writes. No write is retried. After a successful
+    write a full read compares every value with the backup (values the program changed
+    between planning and STOP show up as residual differences and make ok False).
     """
     from pathlib import Path
     out_dir = Path(out_dir)
@@ -293,7 +296,7 @@ def restore(session, backup, out_dir, *, execute=False, leave_stopped=False):
             return report
         was_running = current['run']
         report['executed'] = True
-        written = []
+        written, writes_done = [], False
         started = time.monotonic()
         try:
             if was_running:
@@ -308,16 +311,18 @@ def restore(session, backup, out_dir, *, execute=False, leave_stopped=False):
                     raise _Unchanged(f"Values at area {w['area']} 0x{w['address']:04X} changed "
                                      'after planning; nothing was written')
             _write_frames(session, result['writes'], 'data_hex', written)
+            writes_done = True
             if was_running and not leave_stopped:
                 session.set_running(True)
             report['stop_seconds'] = round(time.monotonic() - started, 3)
             report.update(ok=True, final_cpu_mode='RUN' if session.running() else 'STOP')
-            return report
         except BaseException as exc:
             report['error'] = str(exc)
             report['written_frames'] = len(written)
             try:
-                if written:
+                if writes_done:
+                    report['recovery'] = 'not needed: all frames written and verified; mode change failed'
+                elif written:
                     if session.running():
                         session.set_running(False)
                     _write_frames(session, written, 'before_hex')
@@ -333,4 +338,19 @@ def restore(session, backup, out_dir, *, execute=False, leave_stopped=False):
             except BaseException:
                 report['final_cpu_mode'] = 'unknown'
             report['stop_seconds'] = round(time.monotonic() - started, 3)
-            return report
+            if not writes_done:
+                return report
+        # Values outside the frames were equal at planning, but the program may have changed
+        # them before STOP. A full read after the restore shows what still differs.
+        try:
+            after, after_raw, _ = dump(session)
+            _save(out_dir / 'after', after, after_raw)
+            residual = compare(backup, after)['changed']
+            report['residual_differences'] = len(residual)
+            if residual:
+                report['ok'] = False
+                report['residual_sample'] = dict(list(residual.items())[:20])
+        except BaseException as exc:
+            report['ok'] = False
+            report['final_check_error'] = str(exc)
+        return report

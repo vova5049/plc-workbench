@@ -23,6 +23,10 @@ A PLC runs machines. This software can stop it and change its program. Read this
    writes latched values back in STOP (outputs follow STOP, see point 1); a restore overwrites
    values the program may have changed since the backup, so use it only with the program and
    process state in mind. Nothing restores parameters or comments.
+   `rtc-set --execute` changes the real-time clock in RUN; a program that switches on time
+   reacts at once. `online-change --execute` changes the executed program in RUN, without
+   STOP: the new logic acts from the next scan. GX Works2 warns that rising/falling edge
+   instructions and STMR in the changed part may not behave normally right after the change.
 3. **Dry run is the default.** Without `--execute`, `deploy` never opens the port. With it, you
    must pass the SHA-256 of the image currently in the PLC (`dump`), so stale or foreign programs
    are not overwritten blindly. A backup of the live image is written before any change; an
