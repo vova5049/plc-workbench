@@ -18,26 +18,53 @@ Little-endian 16-bit words. Evidence levels:
 |---|---|---|---|
 | 0x00 | Memory capacity | code 2/4/8/16/32/64 = thousands of steps; other codes refused | static + sample |
 | 0x02 | Program checksum | sum16 maintained by the CPU (see layout checks) | static + sample |
-| 0x04 | Item of unknown meaning | 16-bit, reported as `item_0x04` | static |
-| 0x08–0x0F | Protection field | 8 bytes, spaces when blank; GX reads it separately before a program read. Likely the keyword | hypothesis |
+| 0x04 | Parameter block checksum | sum16 of the parameter-block words (0 when there are none) | static |
+| 0x08–0x0F | Keyword (8 characters) | spaces = none; 8 characters `0–9`/`A–F` = keyword set; stored in clear. Reported only as a state | static |
 | 0x10–0x2F | Title (PLC Name) | 32 ASCII bytes, space padded | static + sample |
 | 0x30 / 0x32 | M latch start / end | bit address `0x800 + n` | static + sample |
 | 0x34 / 0x36 | S latch start / end | `n` | static + sample |
 | 0x38 / 0x3A | C 16-bit latch start / end | bit address `0xE00 + n` | static + sample |
 | 0x3C / 0x3E | C 32-bit latch start / end | bit address `0xE00 + n` | static + sample |
 | 0x40 / 0x42 | D latch start / end | byte offset `2 × n` | static + sample |
-| 0x44 / 0x48 / 0x4C | Area offsets | computed from capacity and the block counts | static |
-| 0x46 / 0x4A / 0x4E | Block counts: comments / file registers / special function | byte value | static position, names hypothesis |
-| 0x50 | PLC System(1) | bit 7 RUN-terminal input enabled, bits 0–3 its X number; bits 8–11 modem index; **bit 14 Battery Less Drive** (bench sample); bit 12 other converter variant, not confirmed | bit 14: GX sample; rest static |
-| 0x52 | CH1 communication format | D8120-style word (b0 data bits, b1–2 parity, b3 stop bits, b4–7 baud, high byte flags); 0 = not configured | static |
+| 0x44 / 0x48 / 0x4C | Area offsets | computed from capacity and the block counts; the decoder checks them | static |
+| 0x46 | Parameter blocks after the header | 0, 1, 8, 9, 18, 19, 26 or 27 blocks of 1000 B | static (both directions + GX read) |
+| 0x4A / 0x4E | File register / comment blocks | 1000 B (500 steps) per block | static position; names by record type and elimination |
+| 0x50 | PLC System(1) | bit 7 RUN-terminal input enabled, bits 0–3 its X number; bits 8–11 modem index; **bit 14 Battery Less Drive** (bench sample); bit 12 is the same GX setting in the other converter variant | bit 14: GX sample; rest static |
+| 0x52 | CH1 communication format | D8120 layout: b0 data bits, b1–2 parity, b3 stop bits, b4–7 baud, b8 header, b9 terminator, b10–12 control line, b13 sum check, b14 protocol, b15 format 1/4; 0 = not configured | static (each bit at its D8120 position) |
 | 0x54 / 0x55 | CH1 station / timeout bytes | byte values | hypothesis |
 | 0x06–0x07, 0x56–0x5B | not written by the converter | raw | — |
 
 The decoder refuses an unknown capacity code, latch values outside the GX latch-setting
 ranges (M 0–1023, S 0–999, C16 0–199, C32 200–255, D 0–511), an end before its start, an
 odd D offset and a non-ASCII title. A refusal means "unknown encoding", not "invalid PLC".
-It warns when the protection field is not blank and when a PLC System(1) flag is set,
-because battery-less mode would change what survives a power loss.
+It warns when a keyword is set, when the keyword field holds other bytes and when a PLC
+System(1) flag is set, because battery-less mode would change what survives a power loss.
+
+## Memory blocks (static)
+
+Memory is counted in blocks of 1000 bytes (500 steps); capacity code `c` gives `2c`
+blocks. The GX parameter converter (both directions) and the GX read of parameters agree:
+
+- Word 0x46 is the number of parameter blocks stored after the 92-byte header. GX reads
+  `92 + 1000 × n` bytes as the parameters. GX writes only 0, 1, 8, 9, 18, 19, 26 or 27:
+  sums of an 8-block area, an 18-block area and one 1000-byte block (names of these
+  areas are not confirmed; the GX dialog offers 8-block and 18-block settings).
+- Word 0x04 is the sum16 of those parameter-block words.
+- Word 0x4A comes from the common-format record that holds the file-register setting,
+  word 0x4E from an FX-only record; by elimination 0x4E is the comment area.
+- Program blocks = `2c − (0x46 + 0x4A + 0x4E)`. Below 64k steps the converter sets
+  0x44 = `program × 1000 + 0x60`, 0x48 = 0x44 + `1000 × 0x46`, 0x4C = 0x48 + `1000 × 0x4A`,
+  each only when its count is not 0. At 64k steps the same offsets are in blocks.
+
+`params` reports `memory_areas` with these counts and `offsets_consistent`. It warns when
+parameter blocks exist, because it reads only the header, when the count is not one GX
+writes and when the offsets do not match. All bench headers have no blocks and pass.
+
+## Keyword field
+
+`params` reports only the state of the field at 0x08–0x0F (`blank`, `keyword_set`,
+`other`), never its value. `header.bin` holds the raw bytes: keep it private. Keyword
+protection is out of scope.
 
 ## Latched values
 
@@ -114,8 +141,8 @@ failure paths are covered by host tests with injected faults.
 
 ## Not covered
 
-Parameter writes, comments, keyword protection and memory
-cassette detection.
+Parameter writes, parameter blocks after the header, comments, file registers in program
+memory, keyword protection and memory cassette detection.
 
 ## Second parameter sample (bench, 2026-11-23)
 

@@ -53,7 +53,7 @@ def test_unknown_encodings_refused(offset, value):
 
 def test_system_ch1_and_warnings():
     header = bytearray(synthetic_header())
-    header[0x08:0x10] = b'KEYWORD1'
+    header[0x08:0x10] = b'KEYWORD1'  # not 0-9/A-F: unknown content, shown as hex
     struct.pack_into('<HH', header, 0x50, 0x1000 | 0x0300 | 0x80 | 0x5, 0x0089 | 0x0006)
     header[0x54:0x56] = bytes([3, 10])
     info = params.decode_parameters(bytes(header))
@@ -63,7 +63,34 @@ def test_system_ch1_and_warnings():
     ch1 = info['ch1']
     assert (ch1['data_bits'], ch1['parity'], ch1['stop_bits'], ch1['baud']) == (8, 'even', 2, 9600)
     assert (ch1['station_byte'], ch1['timeout_byte']) == (3, 10)
+    assert not ch1['header'] and ch1['protocol'] == 'none' and ch1['control_line_code'] == 0
     assert len(info['warnings']) == 2 and not info['protection_field']['blank']
+    assert info['protection_field']['state'] == 'other'
+    assert info['protection_field']['hex'] == b'KEYWORD1'.hex()
+
+
+def test_ch1_high_byte_follows_d8120():
+    header = bytearray(synthetic_header())
+    # Computer link, RS-485, sum check, format 4, 9600 7E1: D8120 = 0xE086 (manual layout).
+    struct.pack_into('<H', header, 0x52, 0xE086)
+    ch1 = params.decode_parameters(bytes(header))['ch1']
+    assert (ch1['protocol'], ch1['transmission_control'], ch1['sum_check']) == (
+        'dedicated', 'format 4', True)
+    assert (ch1['data_bits'], ch1['parity'], ch1['baud']) == (7, 'even', 9600)
+    assert ch1['control_line_code'] == 0 and not ch1['terminator']
+
+
+@pytest.mark.parametrize('raw,state', [(b' ' * 8, 'blank'), (b'0A1B2C3D', 'keyword_set'),
+                                       (b'0a1b2c3d', 'other'), (b'0A1B2C3 ', 'other')])
+def test_keyword_state_and_masking(raw, state):
+    header = bytearray(synthetic_header())
+    header[0x08:0x10] = raw
+    info = params.decode_parameters(bytes(header))
+    field = info['protection_field']
+    assert field['state'] == state
+    if state == 'keyword_set':
+        assert field['hex'] is None and raw.hex() not in json.dumps(info)
+        assert any('keyword is set' in w for w in info['warnings'])
 
 
 def test_unknown_capacity_code_refused():
@@ -508,3 +535,31 @@ def test_restore_keeps_verified_writes_when_run_fails(tmp_path):
     report = retain.restore(cpu, backup, tmp_path / 'r', execute=True)
     assert 'not needed' in report['recovery'] and report['written_frames'] == 2
     assert struct.unpack_from('<H', cpu.extended[0], 0x4000 + 2 * 210)[0] == 0xBEEF
+
+
+def _with_blocks(capacity, params_, files, comments, offsets):
+    header = bytearray(synthetic_header(steps=capacity))
+    struct.pack_into('<6H', header, 0x44, offsets[0], params_, offsets[1], files,
+                     offsets[2], comments)
+    return params.decode_parameters(bytes(header))
+
+
+def test_memory_areas_consistent_offsets():
+    # 8k steps = 16 blocks; 8 parameter + 2 file register + 1 comment -> 5 program blocks.
+    info = _with_blocks(8, 8, 2, 1, (5000 + 0x60, 13000 + 0x60, 15000 + 0x60))
+    areas = info['memory_areas']
+    assert (areas['parameter_blocks'], areas['file_register_blocks'],
+            areas['comment_blocks'], areas['program_blocks']) == (8, 2, 1, 5)
+    assert areas['offsets_consistent'] and areas['parameter_blocks_known']
+    assert any('parameter blocks follow the header' in w for w in info['warnings'])
+    # 64k steps: offsets in blocks.
+    assert _with_blocks(64, 0, 4, 0, (0, 124, 0))['memory_areas']['offsets_consistent']
+
+
+def test_memory_areas_inconsistent_and_unknown_count():
+    info = _with_blocks(8, 3, 0, 0, (13000 + 0x60, 0, 0))
+    assert info['memory_areas']['offsets_consistent']
+    assert not info['memory_areas']['parameter_blocks_known']
+    info = _with_blocks(8, 0, 2, 0, (0, 1234, 0))
+    assert not info['memory_areas']['offsets_consistent']
+    assert any('do not match' in w for w in info['warnings'])

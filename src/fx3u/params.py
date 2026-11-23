@@ -38,6 +38,51 @@ def _ascii(raw, name):
         raise ValueError(f'{name} is not ASCII; unknown parameter encoding') from None
 
 
+KEYWORD_CHARS = frozenset(b'0123456789ABCDEF')
+
+
+def _protection(raw):
+    """Keyword field. GX treats a keyword as set when all 8 bytes are 0-9/A-F; the value
+    is stored in clear, so it is never reported, only its state."""
+    if raw == b' ' * 8:
+        state = 'blank'
+    elif all(b in KEYWORD_CHARS for b in raw):
+        state = 'keyword_set'
+    else:
+        state = 'other'
+    return {'state': state, 'blank': state == 'blank', 'keyword_set': state == 'keyword_set',
+            'hex': raw.hex() if state == 'other' else None,
+            'evidence': 'static: keyword field; set = 8 characters 0-9/A-F'}
+
+
+PARAMETER_BLOCK_COUNTS = (0, 1, 8, 9, 18, 19, 26, 27)
+
+
+def _memory_areas(word):
+    """Block counts (1 block = 1000 bytes = 500 steps) and the area offsets that the GX
+    parameter converter computes from them. The offsets are checked, not trusted."""
+    capacity, params, files, comments = word(0), word(0x46), word(0x4A), word(0x4E)
+    program = capacity * 2 - params - files - comments
+    expected = [0, 0, 0]
+    if capacity < 64:  # byte offsets
+        base = program * 1000 + 0x60
+        steps = (0, params * 1000, (params + files) * 1000)
+    else:  # 64k steps: offsets in blocks
+        base, steps = program, (0, params, params + files)
+    for i, count in enumerate((params, files, comments)):
+        if count:
+            expected[i] = (base + steps[i]) & 0xFFFF
+    actual = [word(0x44), word(0x48), word(0x4C)]
+    return {
+        'parameter_blocks': params, 'file_register_blocks': files, 'comment_blocks': comments,
+        'program_blocks': program, 'area_offsets': actual,
+        'offsets_consistent': actual == expected and program >= 0,
+        'parameter_blocks_known': params in PARAMETER_BLOCK_COUNTS,
+        'evidence': 'static: 0x46 = parameter blocks after the header (GX reads 92 + 1000 x n '
+                    'bytes), offsets from the converter; 0x4A file registers by the common-'
+                    'format record, 0x4E comments by elimination (not confirmed by a sample)'}
+
+
 def _ch1(word, station, timeout):
     if word == 0:
         return {'configured': False, 'raw': 0}
@@ -47,8 +92,13 @@ def _ch1(word, station, timeout):
             'stop_bits': 2 if word & 8 else 1,
             'baud': BAUD.get(word >> 4 & 0xF, 'unknown'),
             'high_byte_flags_hex': f'{word >> 8:02x}',
+            'header': bool(word & 0x100), 'terminator': bool(word & 0x200),
+            'control_line_code': word >> 10 & 7, 'sum_check': bool(word & 0x2000),
+            'protocol': 'dedicated' if word & 0x4000 else 'none',
+            'transmission_control': 'format 4' if word & 0x8000 else 'format 1',
             'station_byte': station, 'timeout_byte': timeout,
-            'evidence': 'static; D8120-style low byte, names of high-byte flags not confirmed'}
+            'evidence': 'static: the converter sets every bit at its D8120 position '
+                        '(FX communication manual, D8120); station/timeout byte order hypothesis'}
 
 
 def decode_parameters(header):
@@ -71,17 +121,11 @@ def decode_parameters(header):
     info = {
         'memory_capacity_steps': word(0) * 1000,
         'checksum_sum16': word(2),
-        'item_0x04': word(4),
-        'protection_field': {
-            'hex': protection.hex(), 'blank': protection == b' ' * 8,
-            'evidence': 'hypothesis: keyword; GX reads these 8 bytes before a program read'},
+        'parameter_blocks_sum16': word(4),
+        'protection_field': _protection(protection),
         'title': title.rstrip(' '),
         'latch': latch,
-        'memory_areas': {
-            'comment_blocks': word(0x46), 'file_register_blocks': word(0x4A),
-            'special_function_blocks': word(0x4E),
-            'area_offsets': [word(0x44), word(0x48), word(0x4C)],
-            'evidence': 'static positions; block names follow the GX dialog order (hypothesis)'},
+        'memory_areas': _memory_areas(word),
         'plc_system_1': {
             'raw': system,
             'run_terminal_enabled': bool(system & 0x80),
@@ -96,8 +140,18 @@ def decode_parameters(header):
         'evidence_level': EVIDENCE,
     }
     warnings = []
-    if not info['protection_field']['blank']:
-        warnings.append('protection field is not blank: a keyword may be set')
+    if info['protection_field']['keyword_set']:
+        warnings.append('a keyword is set; header.bin holds it in clear: keep it private')
+    elif info['protection_field']['state'] == 'other':
+        warnings.append('keyword field is neither blank nor a keyword: unknown content')
+    areas = info['memory_areas']
+    if areas['parameter_blocks']:
+        warnings.append(f"{areas['parameter_blocks']} parameter blocks follow the header: "
+                        'params reads only the 92-byte header')
+    if not areas['parameter_blocks_known']:
+        warnings.append('parameter block count is not one GX writes: unknown layout')
+    if not areas['offsets_consistent']:
+        warnings.append('memory area offsets do not match the block counts')
     if system & 0x4000:
         warnings.append('Battery Less Drive is set in PLC System(1): '
                         'latched values may not survive power loss')
