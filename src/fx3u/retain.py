@@ -124,9 +124,9 @@ def dump(session, header=None):
 
 WRITE_UNIT = 64  # bytes per planned write frame
 # Write commands qualified on the bench CPU 2026-11-23 (docs/evidence.md#write_20261123):
-# E10 (area 0: D7000 word, M7000-M7007 and S2000-S2007 bytes) and E16 (R100), each with
-# read-back, GX monitor check and reset. The legacy '1' frame is not qualified for C200+.
-QUALIFIED_WRITE_AREAS = {0, 6}
+# E10 (area 0: D7000 word, M7000-M7007 and S2000-S2007 bytes), E16 (R100) and the legacy
+# '1' frame for 32-bit counters (C230), each with read-back, GX monitor check and reset.
+QUALIFIED_WRITE_AREAS = {0, 6, 'legacy'}
 
 
 def _encode(span, raw, values):
@@ -242,8 +242,13 @@ def _write_frames(session, writes, data_key, done=None):
         data = bytes.fromhex(w[data_key])
         if done is not None:
             done.append(w)
-        session.write_device_area(w['address'], data, w['area'])
-        if session.read_device_area(w['address'], len(data), w['area']) != data:
+        if w['area'] == 'legacy':
+            session.write_legacy_counter32(w['address'], data)
+            back = session.read(w['address'], len(data))
+        else:
+            session.write_device_area(w['address'], data, w['area'])
+            back = session.read_device_area(w['address'], len(data), w['area'])
+        if back != data:
             raise ValueError(f"Read-back differs at area {w['area']} 0x{w['address']:04X}")
 
 
@@ -297,7 +302,9 @@ def restore(session, backup, out_dir, *, execute=False, leave_stopped=False):
                 raise _Unchanged('STOP verification failed before any write')
             for w in result['writes']:
                 size = len(w['before_hex']) // 2
-                if session.read_device_area(w['address'], size, w['area']).hex() != w['before_hex']:
+                now = (session.read(w['address'], size) if w['area'] == 'legacy'
+                       else session.read_device_area(w['address'], size, w['area']))
+                if now.hex() != w['before_hex']:
                     raise _Unchanged(f"Values at area {w['area']} 0x{w['address']:04X} changed "
                                      'after planning; nothing was written')
             _write_frames(session, result['writes'], 'data_hex', written)

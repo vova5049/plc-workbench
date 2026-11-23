@@ -93,8 +93,8 @@ and lists the write frames that would bring the current values back to the backu
 only changed elements, at most 64 bytes per frame, whole words for D/C/R/T, and for bit
 devices whole bytes in which bits outside the latch range keep their current state. It
 refuses when the latch ranges or read spans differ. The write command mirrors the read
-(`E1<area>` for `E0<area>`, `1` for the legacy map). `E10` and `E16` are hardware-qualified
-(below); the legacy frame for C200–C255 is not, and each planned write says which. Nothing
+(`E1<area>` for `E0<area>`, `1` for the legacy map). `E10`, `E16` and the legacy frame for
+C200–C255 are hardware-qualified; each planned write says so. Nothing
 is sent.
 
 ## Restore
@@ -102,16 +102,17 @@ is sent.
 `fx3u retain-restore BACKUP_DIR --port --wire-log --out-dir [--execute] [--leave-stopped]`
 reads every span in the current mode (saved to `before/`, about 3 minutes with R), writes
 `plan.json` and stops there without `--execute`. It refuses a plan with any frame whose
-write command is not qualified (today: C200–C255). With `--execute` it sends STOP (when
+write command is not qualified. With `--execute` it sends STOP (when
 RUN), re-reads each planned frame and aborts without writing if the program changed it
 after planning, writes each frame with read-back, and returns to RUN; STOP lasts only for
 the planned frames. Values outside the frames are not written: they equalled the backup
 when planned. After a failure that follows a write, the before-bytes of the written frames
 are written back, then RUN. Writes go only to device images (C, T, D, M, S, R), never to
-special devices. Status: dry run checked on the bench CPU (no write frame sent);
-`--execute` is covered by host tests with injected faults, not yet by a bench run.
+special devices; legacy writes only to the C200–C255 value image. Status: bench run on the
+qualified CPU restored D7000, R100 and C230 with STOP 0.44 s (evidence: restore_20261123);
+failure paths are covered by host tests with injected faults.
 
 ## Not covered
 
-Parameter writes, restoring C200–C255, comments, keyword protection and memory
+Parameter writes, comments, keyword protection and memory
 cassette detection.

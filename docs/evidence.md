@@ -153,3 +153,12 @@ With the owner's consent, on devices the program does not use: `E16` wrote R100 
 Each write was ACKed and its read-back equalled the data; the GX monitor showed R100 =
 4660, D7000 = 22136, M7000 and M7007 ON, S2000 ON. The same command wrote 0 back; a full
 `retain-dump` then equalled the dump before the test and the CPU stayed RUN without error.
+
+## <a id="restore_20261123"></a>Legacy counter write and retain-restore — 2026-11-23
+
+With the owner's consent: the legacy frame `1` wrote C230 (32-bit, unused) = 74565; read-back
+and the GX monitor showed 74565; it was written back to 0. Then, from a fresh baseline dump,
+R100, D7000 and C230 were given test values and `retain-restore --execute` restored the
+baseline: 3 frames (`E16`, `E10`, legacy `1`), STOP 0.44 s, back to RUN. A full
+`retain-dump` afterwards equalled the baseline; no error. After a GX session the first
+exchange can also be a stray ACK instead of data; a second connection worked.

@@ -180,6 +180,17 @@ class Session:
             raise ValueError('Outside the qualified extended write area')
         self.ack(frame(f'E1{area}{addr:04X}{len(data):02X}{bytes(data).hex().upper()}'))
 
+    # Legacy write window for 32-bit counter values C200-C255 only (qualified with C230).
+    LEGACY_WRITE_WINDOW = (0x0C00, 0x0CE0)
+
+    def write_legacy_counter32(self, addr, data):
+        """Legacy device write ('1' frame) restricted to the C200-C255 value image."""
+        lo, hi = self.LEGACY_WRITE_WINDOW
+        if not 1 <= len(data) <= self.WRITE_UNIT or len(data) % 4 or addr % 4 \
+                or not lo <= addr or addr + len(data) > hi:
+            raise ValueError('Outside the qualified legacy counter write window')
+        self.ack(frame(f'1{addr:04X}{len(data):02X}{bytes(data).hex().upper()}'))
+
     def read_header(self):
         """Read-only: the 92-byte program/parameter header at 0x18000."""
         return data_bytes(self.exchange(frame('E0180005C')), 92)

@@ -311,8 +311,8 @@ def test_restore_plan_writes_only_changed_bytes(tmp_path):
     assert by['M']['command'] == f'E10{0x8800 + 62:04X}0118'  # M499 keeps current ON, M500 back ON
     assert by['R']['command'] == f'E16{600:04X}020000' and by['R']['devices'] == ['R300']
     assert by['C32']['command'] == f'1{0x0C00 + 220:04X}0470110100'
-    assert result['scope'] == 'plan-only' and result['unqualified_frames'] == 1
-    assert by['D']['write_qualified'] and by['R']['write_qualified'] and not by['C32']['write_qualified']
+    assert result['scope'] == 'plan-only' and result['unqualified_frames'] == 0
+    assert all(w['write_qualified'] for w in result['writes'])
 
 
 def test_restore_plan_refuses_other_latch_ranges(tmp_path):
@@ -356,6 +356,13 @@ class WritableMemory(Memory):
         self.log.append(('W', area, addr, bytes(data)))
         self.extended[area][addr:addr + len(data)] = data
 
+    def write_legacy_counter32(self, addr, data):
+        assert not self.run, 'write in RUN'
+        lo, hi = Session.LEGACY_WRITE_WINDOW
+        assert lo <= addr and addr + len(data) <= hi
+        self.log.append(('L', addr, bytes(data)))
+        self.memory[addr:addr + len(data)] = data
+
     def read_device_area(self, addr, count, area=0):
         data = super().read_device_area(addr, count, area)
         if self.corrupt and self.log and self.log[-1][0] == 'W' and self.log[-1][2] == addr:
@@ -389,13 +396,22 @@ def test_restore_dry_run_writes_nothing(tmp_path):
     assert json.loads((tmp_path / 'r' / 'plan.json').read_text())['writes'][0]['before_hex']
 
 
-def test_restore_refuses_unqualified_frames_before_writing(tmp_path):
+def test_restore_refuses_unqualified_frames_before_writing(tmp_path, monkeypatch):
     backup, _ = retain.load_dir(_dump_dir(tmp_path, 'b', Memory(synthetic_header())))
     cpu = _changed_cpu()
-    struct.pack_into('<I', cpu.memory, 0x0C00 + 4 * 55, 1)   # C255 needs the legacy write
+    monkeypatch.setattr(retain, 'QUALIFIED_WRITE_AREAS', {0})
     with pytest.raises(ValueError, match='not hardware-qualified'):
         retain.restore(cpu, backup, tmp_path / 'r', execute=True)
     assert cpu.log == []
+
+
+def test_restore_writes_32bit_counter_through_legacy_window(tmp_path):
+    backup, _ = retain.load_dir(_dump_dir(tmp_path, 'b', Memory(synthetic_header())))
+    cpu = _changed_cpu()
+    struct.pack_into('<I', cpu.memory, 0x0C00 + 4 * 55, 1)
+    report = retain.restore(cpu, backup, tmp_path / 'r', execute=True)
+    assert report['ok'] and struct.unpack_from('<I', cpu.memory, 0x0C00 + 4 * 55)[0] == 70000
+    assert ('L', 0x0C00 + 220, struct.pack('<I', 70000)) in cpu.log
 
 
 @pytest.mark.parametrize('fault', [{'fail_write_at': 2}, {'corrupt_readback': True}])
@@ -437,3 +453,16 @@ def test_restore_aborts_without_write_when_values_move_after_planning(tmp_path):
     report = retain.restore(cpu, backup, tmp_path / 'r', execute=True)
     assert not report['ok'] and report['recovery'] == 'not needed: nothing was written'
     assert report['final_cpu_mode'] == 'RUN' and not any(e[0] == 'W' for e in cpu.log)
+
+
+def test_legacy_counter_write_window_refused_before_io():
+    class NoIO(Session):
+        def __init__(self):
+            self.lock = threading.RLock()
+
+        def exchange(self, tx):
+            raise AssertionError('no I/O expected')
+    for addr, data in [(0x0BFC, bytes(4)), (0x0CDC, bytes(8)), (0x0C02, bytes(4)), (0x0C00, bytes(3)),
+                       (0x1000, bytes(4)), (0x0C00, bytes(68))]:
+        with pytest.raises(ValueError):
+            NoIO().write_legacy_counter32(addr, data)
