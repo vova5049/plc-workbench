@@ -68,7 +68,12 @@ area 0 `0x0000–0x84F3` and `0x8800–0x99C9`, area 6 `0x0000–0xFFFF`.
 | S1000–S4095 | area 0, bit-packed from `0x8CE0` | GX write S1000/S4095 ON changed exactly those bits |
 | R0–R32767 | area 6, `2 × n` | GX write R0 = 12345 and R32767 = 23456 read back at `0x0000` and `0xFFFE` |
 
-| T246–T255 (retentive timers) | legacy map, `0x0800 + 2 × n` | `unverified_map`: the T map is qualified for T0–T48; T246–T255 held 0 on the bench |
+| T246–T255 (retentive timers) | area 0, `0x1000 + 2 × n` | GX *Read from PLC → Device Memory* reads T0–T511 at this address; values were 0 on the bench |
+
+A passive trace of GX Works2 *Read from PLC* (parameters and device memory) showed GX
+reading M, S, T, C0–C199 and D at exactly these area-0 addresses; GX's data and
+`retain-dump` agreed on all 18 664 compared values. GX's default device-memory read does
+not include C200–C255; `retain-dump` reads them through the legacy map.
 
 `fx3u retain-ranges` lists which devices are retentive now: the parameter latch ranges
 (source `parameters`) and these fixed ranges (source `fixed`), each with its map status,

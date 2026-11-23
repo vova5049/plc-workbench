@@ -206,7 +206,7 @@ def test_cli_params_unknown_encoding_exits_nonzero(monkeypatch, tmp_path, capsys
 def test_qualified_bounds_and_beyond():
     spans = retain.plan(params.decode_parameters(synthetic_header(
         {**DEFAULT_LATCH, 'D': {'start': 100, 'end': 399}})))[0]
-    assert all(s['map'] == 'qualified' for s in spans if s['kind'] != 'T_retentive')
+    assert all(s['map'] == 'qualified' for s in spans)
     default = {s['kind']: s['map'] for s in retain.plan(params.decode_parameters(synthetic_header()))[0]}
     assert default['D'] == 'unverified_map'
 
@@ -267,7 +267,9 @@ def test_retain_ranges_lists_parameter_and_fixed_ranges(tmp_path, capsys):
     assert {('D', 512, 7999, 'fixed'), ('M', 1024, 7679, 'fixed'), ('S', 1000, 4095, 'fixed'),
             ('R', 0, 32767, 'fixed'), ('T', 246, 255, 'fixed')} <= rows
     t = next(r for r in info['ranges'] if r['device'] == 'T')
-    assert t['map'] == 'unverified_map'
+    assert t['map'] == 'qualified'
+    by = {s['kind']: s for s in retain.plan(params.decode_parameters(synthetic_header()))[0]}
+    assert (by['T_retentive']['area'], by['T_retentive']['address'], by['T_retentive']['bytes']) == (0, 0x1000 + 492, 20)
     assert info['battery_less_candidate'] is False
     header = tmp_path / 'header.bin'
     header.write_bytes(synthetic_header())

@@ -28,11 +28,12 @@ MAP = {
 FIXED = {'D_fixed': ('D', 0, 0x4000, 2, 512, 7999),
          'M_fixed': ('M', 0, 0x8800, 0, 1024, 7679),
          'S_fixed': ('S', 0, 0x8CE0, 0, 1000, 4095),
-         'R': ('R', 6, 0x0000, 2, 0, 32767)}
-# Retentive timers (FX3U documentation: T246-T249 1 ms, T250-T255 100 ms) read through
-# the legacy map T<n> = 0x0800 + 2n. The map is qualified for T0-T48 in this project;
-# T246-T255 held no non-zero value on the bench, so it stays unverified.
-FIXED_LEGACY = {'T_retentive': ('T', 0x0800, 2, 246, 255, 'unverified_map')}
+         'R': ('R', 6, 0x0000, 2, 0, 32767),
+         'T_retentive': ('T', 0, 0x1000, 2, 246, 255)}
+# T_retentive: retentive timers (FX3U documentation: T246-T249 1 ms, T250-T255 100 ms).
+# Current values at area 0, 0x1000 + 2n: GX Works2 "Read from PLC -> Device Memory"
+# reads T0-T511 there (passive trace 2026-11-23). GX read and retain-dump agreed on all
+# 18664 compared D/M/S/C/T values; all T values were 0 on the bench.
 CHUNK = 254
 
 
@@ -59,10 +60,6 @@ def plan(params):
         spans.append({'kind': kind, 'device': device, 'size': size, 'area': area,
                       'start': start, 'end': end, 'address': address, 'bytes': length,
                       'map': 'qualified'})
-    for kind, (device, base, size, start, end, status) in FIXED_LEGACY.items():
-        spans.append({'kind': kind, 'device': device, 'size': size, 'area': 'legacy',
-                      'start': start, 'end': end, 'address': base + size * start,
-                      'bytes': size * (end - start + 1), 'map': status})
     return spans, unsupported
 
 
@@ -86,7 +83,7 @@ def ranges(params):
         if span['end'] < rng['end']:
             entry['retain_dump'] = f"to {span['device']}{span['end']}"
         out.append(entry)
-    for kind in list(FIXED) + list(FIXED_LEGACY):
+    for kind in FIXED:
         span = spans[kind]
         out.append({'device': span['device'], 'start': span['start'], 'end': span['end'],
                     'source': 'fixed', 'retain_dump': 'yes', 'map': span['map']})

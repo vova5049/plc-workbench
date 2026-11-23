@@ -136,3 +136,12 @@ was not in area 0; `E06` returned R0 at `0x0000` and R32767 at `0xFFFE`. A read-
 of area codes 2–9 at address 0: areas 2–4 returned `FFFF`, area 5 `0000`, area 7 only ACK
 (no data; not used again), areas 8–9 NAK. CPU stayed RUN with no error. After a GX
 monitoring session, ENQ was answered with NAK for up to ~0.3 s.
+
+## <a id="gx_read_trace_20261123"></a>GX Works2 Read from PLC — passive trace, 2026-11-23
+
+Read-only hooks on the GX process recorded *Read from PLC* with parameters and device
+memory selected (R excluded). GX read the extended device area 0 at: M0–M7679 `0x8800`,
+S0–S4095 `0x8CE0`, T0–T511 `0x1000`, C0–C199 `0x0A00`, D0–D7999 `0x4000`, D8000–D8511
+`0x8000`, M8000–M8511 `0x8C00`; 254-byte blocks. Before that it read the parameter header
+pieces, the protection field (`0x18008`, 8 bytes) and the word at area-0 `0x8152` (D8169;
+0 on the bench). One further command (prefix `EE`, 8-byte reply of `FF`) is not identified.
