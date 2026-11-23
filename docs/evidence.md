@@ -61,8 +61,8 @@ counts rising edges of its condition, not scans. Scratch reset and original rest
 
 Other CPU versions or memory layouts; automatic detection of program capacity; parameter
 fields that were default in the single sample; parameter writes; comments; restore of latched
-device values; legacy-map addresses D400–D511; fixed latch ranges (M1024+, S1000+,
-D512+, R); positioning/high-speed instructions; multi-PLC wiring.
+device values; legacy-map addresses D400–D511; fixed latch ranges M1024+ (unconfirmed),
+S1000+ and R; positioning/high-speed instructions; multi-PLC wiring.
 
 ## <a id="power_cycle_20261123"></a>Program retention after a power cycle — 2026-11-23
 
@@ -120,3 +120,10 @@ so GX *Modify Value* set S500 and S999 ON: `retain-compare` reported exactly tho
 changes; after GX reset them the values matched the baseline again. The program does not
 use S. CPU remained RUN without error. Observation: after GX closed its connection, the
 first ENQ was answered with NAK twice; the client now retries ENQ once after NAK.
+
+## <a id="fixed_latch_20261123"></a>Extended device area — 2026-11-23
+
+Read-only probes on the same CPU: `E00` address `0x4000 + 2n` returned Dn (D100, D101,
+D110, D120 equal the legacy map; D514, D516 and D611–D630 equal GX monitor values);
+`E00 0x0000–0x007F` equals legacy M0–M1023 byte for byte. A full scan answered
+`0x0000–0x84F3` and `0x88EC–0x99C9` and refused the rest. No write was made.

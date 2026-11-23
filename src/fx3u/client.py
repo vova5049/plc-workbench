@@ -152,6 +152,13 @@ class Session:
     def region_size(self):
         return getattr(self, '_program_size', REGION_SIZE)
 
+    def read_device_area(self, addr, count):
+        """Read-only extended device area (E00). Accepted window: 0x0000-0x84F3, the
+        contiguous span the bench CPU answered (M/D, D8000+); other addresses are refused."""
+        if not 1 <= count <= BLOCK or addr < 0 or addr + count > 0x84F4:
+            raise ValueError('Outside the observed extended device area')
+        return data_bytes(self.exchange(frame(f'E00{addr:04X}{count:02X}')), count)
+
     def read_header(self):
         """Read-only: the 92-byte program/parameter header at 0x18000."""
         return data_bytes(self.exchange(frame('E0180005C')), 92)

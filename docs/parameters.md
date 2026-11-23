@@ -55,7 +55,19 @@ Qualified on the bench CPU (2026-11-23): D0–D399, M0–M1023, S0–S999, C0–
 C200–C255. Evidence: live GX Works2 monitor values equal `retain-dump` values at every
 non-zero position checked, and a GX write of S500/S999 changed exactly those two values.
 Each span is one contiguous read, so correct values at known positions confirm its base
-and stride. Spans beyond these bounds (D400–D511) are marked `unverified_map`. Fixed latch ranges (M1024–M7679, S1000–S4095,
+and stride. Spans beyond these bounds (D400–D511) are marked `unverified_map`.
+
+Fixed latch ranges use the extended device area (`E00`, read-only, window
+`0x0000–0x84F3` that the bench CPU answered):
+
+| Range | Address | Status |
+|---|---|---|
+| D512–D7999 | `0x4000 + 2 × n` | qualified: D100–D120, D514/D516, D611–D630 equal GX values |
+| M1024–M7679 | bit-packed from `0x0000` | `unverified_map`: M0–M1023 equal the legacy map byte for byte; M1024+ held no non-zero value |
+| S1000–S4095, R0–R32767 | unknown | `not_supported` |
+
+The CPU also answered `0x88EC–0x99C9` and refused `0x84F4–0x88EB` and `0x99CA–0xFFFF`;
+the content of the answered upper window is not identified. Fixed latch ranges (M1024–M7679, S1000–S4095,
 D512–D7999, R) are outside this map; the report lists them under `not_supported`.
 
 ## Not covered
