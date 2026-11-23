@@ -181,3 +181,35 @@ def test_cli_params_unknown_encoding_exits_nonzero(monkeypatch, tmp_path, capsys
         run_cli(monkeypatch, ['params', '--port', 'MOCK', '--wire-log', str(tmp_path / 'p.jsonl')])
     assert exc.value.code == 2
     assert json.loads(capsys.readouterr().out)['decoded'] is False
+
+
+def test_qualified_bounds_and_beyond():
+    spans = retain.plan(params.decode_parameters(synthetic_header(
+        {**DEFAULT_LATCH, 'D': {'start': 100, 'end': 399}})))[0]
+    assert all(s['map'] == 'qualified' for s in spans)
+    default = {s['kind']: s['map'] for s in retain.plan(params.decode_parameters(synthetic_header()))[0]}
+    assert default['D'] == 'unverified_map'
+
+
+class HandshakePort:
+    def __init__(self, replies):
+        self.replies, self.dtr, self.rts, self.written = list(replies), False, False, []
+
+    def write(self, data):
+        self.written.append(data)
+        return len(data)
+
+    def read(self, n):
+        return self.replies.pop(0) if self.replies else b''
+
+
+@pytest.mark.parametrize('replies,ok', [([b'\x06'], True), ([b'\x15', b'\x06'], True),
+                                        ([b'\x15', b'\x15'], False)])
+def test_handshake_retries_once_after_nak(replies, ok):
+    session = Session(HandshakePort(replies))
+    if ok:
+        session.handshake(retry_delay=0)
+    else:
+        with pytest.raises(ValueError):
+            session.handshake(retry_delay=0)
+    assert len(session.port.written) == min(len(replies), 2)

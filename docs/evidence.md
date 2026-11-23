@@ -61,7 +61,7 @@ counts rising edges of its condition, not scans. Scratch reset and original rest
 
 Other CPU versions or memory layouts; automatic detection of program capacity; parameter
 fields that were default in the single sample; parameter writes; comments; restore of latched
-device values; address-map qualification above D127/M255; fixed latch ranges (M1024+, S1000+,
+device values; legacy-map addresses D400–D511; fixed latch ranges (M1024+, S1000+,
 D512+, R); positioning/high-speed instructions; multi-PLC wiring.
 
 ## <a id="power_cycle_20261123"></a>Program retention after a power cycle — 2026-11-23
@@ -109,3 +109,14 @@ same-scan counter-reset outcome. This does not qualify every hardware function.
 Selected RUN writes and restored device/output state are documented in
 [the bench record](bench-qualification-20261114.md). Raw traces and real user
 programs are retained privately. Qualification is limited to the listed forms.
+
+## <a id="address_map_20261123"></a>Latched-value address map — 2026-11-23
+
+Same qualified CPU. `retain-dump` was compared with the GX Works2 Device/Buffer Memory
+Batch Monitor, which was shown to read live data (it displayed a marker value written that
+day). All non-zero values on the compared pages matched: D110–D120, D200–D220, D300–D319,
+D352–D371, M500–M700, C100–C119 (16-bit) and C230–C249 (32-bit). S500–S999 held only zeros,
+so GX *Modify Value* set S500 and S999 ON: `retain-compare` reported exactly those two
+changes; after GX reset them the values matched the baseline again. The program does not
+use S. CPU remained RUN without error. Observation: after GX closed its connection, the
+first ENQ was answered with NAK twice; the client now retries ENQ once after NAK.

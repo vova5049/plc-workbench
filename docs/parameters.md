@@ -51,8 +51,11 @@ because battery-less mode would change what survives a power loss.
 | C0–C199 (16-bit value) | 0x0A00 | 2 bytes |
 | C200–C255 (32-bit value) | 0x0C00 | 4 bytes |
 
-Only D0–D127 and M0–M255 are qualified by hardware readback. Every other span is marked
-`unverified_map` in `retain.json`. Fixed latch ranges (M1024–M7679, S1000–S4095,
+Qualified on the bench CPU (2026-11-23): D0–D399, M0–M1023, S0–S999, C0–C199 and
+C200–C255. Evidence: live GX Works2 monitor values equal `retain-dump` values at every
+non-zero position checked, and a GX write of S500/S999 changed exactly those two values.
+Each span is one contiguous read, so correct values at known positions confirm its base
+and stride. Spans beyond these bounds (D400–D511) are marked `unverified_map`. Fixed latch ranges (M1024–M7679, S1000–S4095,
 D512–D7999, R) are outside this map; the report lists them under `not_supported`.
 
 ## Not covered

@@ -1,22 +1,24 @@
 """Read-only backup and comparison of retentive (latched) device values.
 
 Ranges come from the decoded parameter header. Addresses use the legacy
-programming-port device map. Only D0..D127 and M0..M255 are qualified by
-hardware readback in this project; every other address is reported as
-``unverified_map`` until a bench comparison qualifies it.
+programming-port device map. Qualified bounds are listed in MAP; any span
+beyond them (for example D400..D511) is reported as ``unverified_map``.
 """
 import json
 
 from .params import decode_parameters
 
 # kind: base address, bytes per element (0 = bit), highest mapped number,
-# qualified upper bound (inclusive) or -1.
+# qualified upper bound (inclusive) or -1. Bounds come from the 2026-11-23 bench
+# comparison with live GX Works2 monitor values and one S write test
+# (docs/evidence.md#address_map_20261123). Each span is one contiguous read,
+# so values at known positions confirm base and stride for the whole span.
 MAP = {
-    'D': (0x1000, 2, 511, 127),
-    'M': (0x0100, 0, 1023, 255),
-    'S': (0x0000, 0, 999, -1),
-    'C16': (0x0A00, 2, 199, 0),
-    'C32': (0x0C00, 4, 255, -1),
+    'D': (0x1000, 2, 511, 399),
+    'M': (0x0100, 0, 1023, 1023),
+    'S': (0x0000, 0, 999, 999),
+    'C16': (0x0A00, 2, 199, 199),
+    'C32': (0x0C00, 4, 255, 255),
 }
 # Latched by the CPU regardless of parameters (FX3U documentation; not read here).
 FIXED_LATCH = {'M': (1024, 7679), 'S': (1000, 4095), 'D': (512, 7999), 'R': (0, 32767)}

@@ -78,7 +78,7 @@ class Session:
                 raise OSError('SetCommState failed')
             port.reset_input_buffer()  # Purge AFTER DCB, not before.
             session = cls(port, log)
-            session.ack(b'\x05')
+            session.handshake()
             if session.read(0x0E02, 2) != bytes.fromhex('f75e'):
                 raise ValueError('CPU version differs from qualified 3.11 profile')
             return session
@@ -88,6 +88,17 @@ class Session:
 
     def close(self):
         self.port.close()
+
+    def handshake(self, retry_delay=.2):
+        """ENQ/ACK. One retry after NAK only: the qualified CPU answered the first
+        ENQ after a GX Works2 monitoring session with NAK, then ACK."""
+        try:
+            self.ack(b'\x05')
+        except ValueError as exc:
+            if 'NAK' not in str(exc):
+                raise
+            time.sleep(retry_delay)
+            self.ack(b'\x05')
 
     def exchange(self, tx):
         with self.lock:
