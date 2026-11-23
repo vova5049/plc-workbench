@@ -81,6 +81,11 @@ def main():
     fleet.add_arguments(sub.add_parser('fleet-watch', help='Read-only polling of several named COM ports'))
     pd = sub.add_parser('params-decode', help='Offline: decode a saved 92-byte parameter header')
     pd.add_argument('header', type=Path)
+    rr = sub.add_parser('retain-ranges', help='Which devices are retentive: parameter latch ranges and '
+                        'fixed CPU ranges (read-only live, or offline with --header)')
+    rr.add_argument('--port')
+    rr.add_argument('--wire-log', type=Path, help='New JSONL file, exclusive creation (live read)')
+    rr.add_argument('--header', type=Path, help='Offline: saved 92-byte header.bin')
     rc = sub.add_parser('retain-compare', help='Offline: compare two retain-dump retain.json files')
     rc.add_argument('before', type=Path)
     rc.add_argument('after', type=Path)
@@ -249,6 +254,27 @@ def main():
         from .params import decode_parameters
         try:
             print(json.dumps(decode_parameters(args.header.read_bytes()), indent=2))
+        except ValueError as exc:
+            p.error(str(exc))
+        return
+    if args.command == 'retain-ranges':
+        from . import retain
+        from .params import decode_parameters
+        if bool(args.header) == bool(args.port):
+            p.error('retain-ranges needs either --header FILE or --port with --wire-log')
+        if args.header:
+            header = args.header.read_bytes()
+        else:
+            if not args.wire_log:
+                p.error('--wire-log is required with --port')
+            with args.wire_log.open('x', encoding='utf-8') as log:
+                session = Session.open(args.port, log)
+                try:
+                    header = session.read_header()
+                finally:
+                    session.close()
+        try:
+            print(json.dumps(retain.ranges(decode_parameters(header)), indent=2))
         except ValueError as exc:
             p.error(str(exc))
         return

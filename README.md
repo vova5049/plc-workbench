@@ -145,7 +145,9 @@ fx3u dump        --port COM6 --wire-log logs/dump.jsonl --out-dir backup/2026-11
 fx3u compare     --port COM6 --wire-log logs/cmp.jsonl backup/2026-11-07/program.bin
 fx3u fleet-watch --config examples/fleet.example.json --out-dir logs/fleet   # several PLCs
 fx3u params      --port COM6 --wire-log logs/params.jsonl --out-dir backup/params   # read-only: latch ranges, capacity
-fx3u retain-dump --port COM6 --wire-log logs/retain.jsonl --out-dir backup/retain   # read-only: latched D/M/S/C values
+fx3u retain-ranges --port COM6 --wire-log logs/ranges.jsonl                       # read-only: which devices are retentive now
+fx3u retain-ranges --header backup/retain/header.bin                                # offline, same from a saved header
+fx3u retain-dump --port COM6 --wire-log logs/retain.jsonl --out-dir backup/retain   # read-only: all latched values (D/M/S/C/R/T)
 fx3u retain-compare backup/retain-a/retain.json backup/retain-b/retain.json        # offline
 ```
 

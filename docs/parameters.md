@@ -68,6 +68,12 @@ area 0 `0x0000–0x84F3` and `0x8800–0x99C9`, area 6 `0x0000–0xFFFF`.
 | S1000–S4095 | area 0, bit-packed from `0x8CE0` | GX write S1000/S4095 ON changed exactly those bits |
 | R0–R32767 | area 6, `2 × n` | GX write R0 = 12345 and R32767 = 23456 read back at `0x0000` and `0xFFFE` |
 
+| T246–T255 (retentive timers) | legacy map, `0x0800 + 2 × n` | `unverified_map`: the T map is qualified for T0–T48; T246–T255 held 0 on the bench |
+
+`fx3u retain-ranges` lists which devices are retentive now: the parameter latch ranges
+(source `parameters`) and these fixed ranges (source `fixed`), each with its map status,
+plus the battery-less candidate flag from PLC System(1).
+
 All test writes were reset to 0; a full `retain-dump` afterwards matched the earlier dump
 for every common value, and every new S/R value was 0. Area 0 below `0x0400` also holds a
 second, shorter M/S image: M1024 at `0x0080` and S1000 at `0x02FD` followed the writes,

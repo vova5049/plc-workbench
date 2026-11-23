@@ -29,6 +29,10 @@ FIXED = {'D_fixed': ('D', 0, 0x4000, 2, 512, 7999),
          'M_fixed': ('M', 0, 0x8800, 0, 1024, 7679),
          'S_fixed': ('S', 0, 0x8CE0, 0, 1000, 4095),
          'R': ('R', 6, 0x0000, 2, 0, 32767)}
+# Retentive timers (FX3U documentation: T246-T249 1 ms, T250-T255 100 ms) read through
+# the legacy map T<n> = 0x0800 + 2n. The map is qualified for T0-T48 in this project;
+# T246-T255 held no non-zero value on the bench, so it stays unverified.
+FIXED_LEGACY = {'T_retentive': ('T', 0x0800, 2, 246, 255, 'unverified_map')}
 CHUNK = 254
 
 
@@ -55,7 +59,41 @@ def plan(params):
         spans.append({'kind': kind, 'device': device, 'size': size, 'area': area,
                       'start': start, 'end': end, 'address': address, 'bytes': length,
                       'map': 'qualified'})
+    for kind, (device, base, size, start, end, status) in FIXED_LEGACY.items():
+        spans.append({'kind': kind, 'device': device, 'size': size, 'area': 'legacy',
+                      'start': start, 'end': end, 'address': base + size * start,
+                      'bytes': size * (end - start + 1), 'map': status})
     return spans, unsupported
+
+
+PARAM_NAMES = {'M': 'M', 'S': 'S', 'C16': 'C', 'C32': 'C', 'D': 'D'}
+
+
+def ranges(params):
+    """Which devices are retentive now: parameter latch ranges plus fixed CPU ranges.
+
+    Each entry gives its source, whether retain-dump reads it, and the map status. A
+    battery-less candidate flag in PLC System(1) is reported because it can make the
+    CPU drop latched values at power loss."""
+    spans = {s['kind']: s for s in plan(params)[0]}
+    out = []
+    for kind, rng in params['latch'].items():
+        span = spans[kind]
+        entry = {'device': PARAM_NAMES[kind], 'start': rng['start'], 'end': rng['end'],
+                 'source': 'parameters', 'retain_dump': 'yes', 'map': span['map']}
+        if kind in ('C16', 'C32'):
+            entry['width'] = 16 if kind == 'C16' else 32
+        if span['end'] < rng['end']:
+            entry['retain_dump'] = f"to {span['device']}{span['end']}"
+        out.append(entry)
+    for kind in list(FIXED) + list(FIXED_LEGACY):
+        span = spans[kind]
+        out.append({'device': span['device'], 'start': span['start'], 'end': span['end'],
+                    'source': 'fixed', 'retain_dump': 'yes', 'map': span['map']})
+    system = params['plc_system_1']
+    return {'ranges': out,
+            'battery_less_candidate': bool(system['flag_bit12'] or system['flag_bit14']),
+            'warnings': params['warnings']}
 
 
 def _decode(span, raw):

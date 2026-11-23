@@ -152,7 +152,7 @@ def test_dump_reads_only_and_decodes_values():
     assert values['D7999'] == 4321 and values['D512'] == 0
     assert values['M1024'] == 1 and values['M7679'] == 0
     assert values['S4095'] == 1 and values['S1000'] == 0 and values['R0'] == 12345
-    assert len(values) == 312 + 524 + 500 + 100 + 36 + 7488 + 6656 + 3096 + 32768
+    assert len(values) == 312 + 524 + 500 + 100 + 36 + 7488 + 6656 + 3096 + 32768 + 10
     assert all(count <= 254 for _, count in session.extended_reads)
     assert all(count <= 254 for _, count in session.reads)
     assert report['scope'] == 'read-only' and len(raw['D']) == 624
@@ -190,7 +190,7 @@ def test_cli_offline_and_live_read_only(monkeypatch, tmp_path, capsys):
     for name in ('a', 'b'):
         run_cli(monkeypatch, ['retain-dump', '--port', 'MOCK', '--wire-log', str(tmp_path / f'{name}.jsonl'),
                               '--out-dir', str(tmp_path / name)])
-        assert json.loads(capsys.readouterr().out)['values'] == 1472 + 7488 + 6656 + 3096 + 32768
+        assert json.loads(capsys.readouterr().out)['values'] == 1472 + 7488 + 6656 + 3096 + 32768 + 10
     run_cli(monkeypatch, ['retain-compare', str(tmp_path / 'a' / 'retain.json'), str(tmp_path / 'b' / 'retain.json')])
     assert json.loads(capsys.readouterr().out)['match']
 
@@ -206,7 +206,7 @@ def test_cli_params_unknown_encoding_exits_nonzero(monkeypatch, tmp_path, capsys
 def test_qualified_bounds_and_beyond():
     spans = retain.plan(params.decode_parameters(synthetic_header(
         {**DEFAULT_LATCH, 'D': {'start': 100, 'end': 399}})))[0]
-    assert all(s['map'] == 'qualified' for s in spans)
+    assert all(s['map'] == 'qualified' for s in spans if s['kind'] != 'T_retentive')
     default = {s['kind']: s['map'] for s in retain.plan(params.decode_parameters(synthetic_header()))[0]}
     assert default['D'] == 'unverified_map'
 
@@ -258,3 +258,25 @@ def test_extended_area_codes_refused_before_io():
     for area in (1, 5, 7):
         with pytest.raises(ValueError):
             NoIO().read_device_area(0, 2, area)
+
+
+def test_retain_ranges_lists_parameter_and_fixed_ranges(tmp_path, capsys):
+    info = retain.ranges(params.decode_parameters(synthetic_header()))
+    rows = {(r['device'], r['start'], r['end'], r['source']) for r in info['ranges']}
+    assert ('D', 200, 511, 'parameters') in rows and ('C', 220, 255, 'parameters') in rows
+    assert {('D', 512, 7999, 'fixed'), ('M', 1024, 7679, 'fixed'), ('S', 1000, 4095, 'fixed'),
+            ('R', 0, 32767, 'fixed'), ('T', 246, 255, 'fixed')} <= rows
+    t = next(r for r in info['ranges'] if r['device'] == 'T')
+    assert t['map'] == 'unverified_map'
+    assert info['battery_less_candidate'] is False
+    header = tmp_path / 'header.bin'
+    header.write_bytes(synthetic_header())
+    import sys
+    from fx3u import cli
+    argv = sys.argv
+    sys.argv = ['fx3u', 'retain-ranges', '--header', str(header)]
+    try:
+        cli.main()
+    finally:
+        sys.argv = argv
+    assert json.loads(capsys.readouterr().out)['ranges'][0]['source'] == 'parameters'
