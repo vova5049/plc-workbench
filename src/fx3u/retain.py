@@ -122,6 +122,10 @@ def dump(session, header=None):
 
 
 WRITE_UNIT = 64  # bytes per planned write frame
+# Write commands qualified on the bench CPU 2026-11-23 (docs/evidence.md#write_20261123):
+# E10 (area 0: D7000 word, M7000-M7007 and S2000-S2007 bytes) and E16 (R100), each with
+# read-back, GX monitor check and reset. The legacy '1' frame is not qualified for C200+.
+QUALIFIED_WRITE_AREAS = {0, 6}
 
 
 def _encode(span, raw, values):
@@ -151,8 +155,8 @@ def restore_plan(backup, current, current_raw):
 
     Refuses when the latch ranges differ or a backup value is missing. Every write
     covers changed bytes only, at most WRITE_UNIT bytes, in the span's own read area;
-    the write command text mirrors the read (E1<area> for E0<area>, 1 for legacy 0)
-    and is NOT hardware-qualified."""
+    the write command mirrors the read (E1<area> for E0<area>, 1 for legacy 0); each
+    write says whether that command is hardware-qualified."""
     if backup['parameters']['latch'] != current['parameters']['latch']:
         raise ValueError('Latch ranges differ between backup and CPU; refusing to plan a restore')
     if backup['spans'] != current['spans']:
@@ -182,10 +186,12 @@ def restore_plan(backup, current, current_raw):
             writes.append({'kind': span['kind'], 'area': span['area'],
                            'address': span['address'] + i, 'data_hex': data.hex(),
                            'devices': changed,
-                           'command': _frame_text(span['area'], span['address'] + i, data)})
+                           'command': _frame_text(span['area'], span['address'] + i, data),
+                           'write_qualified': span['area'] in QUALIFIED_WRITE_AREAS})
     return {'writes': writes, 'changed_values': sum(len(w['devices']) for w in writes),
             'write_frames': len(writes),
-            'scope': 'plan-only', 'write_path': 'not hardware-qualified'}
+            'unqualified_frames': sum(not w['write_qualified'] for w in writes),
+            'scope': 'plan-only'}
 
 
 def _offset(span, name):

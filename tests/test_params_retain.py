@@ -311,7 +311,8 @@ def test_restore_plan_writes_only_changed_bytes(tmp_path):
     assert by['M']['command'] == f'E10{0x8800 + 62:04X}0118'  # M499 keeps current ON, M500 back ON
     assert by['R']['command'] == f'E16{600:04X}020000' and by['R']['devices'] == ['R300']
     assert by['C32']['command'] == f'1{0x0C00 + 220:04X}0470110100'
-    assert result['scope'] == 'plan-only'
+    assert result['scope'] == 'plan-only' and result['unqualified_frames'] == 1
+    assert by['D']['write_qualified'] and by['R']['write_qualified'] and not by['C32']['write_qualified']
 
 
 def test_restore_plan_refuses_other_latch_ranges(tmp_path):

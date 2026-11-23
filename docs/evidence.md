@@ -145,3 +145,11 @@ S0–S4095 `0x8CE0`, T0–T511 `0x1000`, C0–C199 `0x0A00`, D0–D7999 `0x4000`
 `0x8000`, M8000–M8511 `0x8C00`; 254-byte blocks. Before that it read the parameter header
 pieces, the protection field (`0x18008`, 8 bytes) and the word at area-0 `0x8152` (D8169;
 0 on the bench). One further command (prefix `EE`, 8-byte reply of `FF`) is not identified.
+
+## <a id="write_20261123"></a>Extended-area write — 2026-11-23
+
+With the owner's consent, on devices the program does not use: `E16` wrote R100 = 0x1234,
+`E10` wrote D7000 = 0x5678, the M7000–M7007 byte = 0x81 and the S2000–S2007 byte = 0x01.
+Each write was ACKed and its read-back equalled the data; the GX monitor showed R100 =
+4660, D7000 = 22136, M7000 and M7007 ON, S2000 ON. The same command wrote 0 back; a full
+`retain-dump` then equalled the dump before the test and the CPU stayed RUN without error.

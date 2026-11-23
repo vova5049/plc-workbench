@@ -92,9 +92,10 @@ M7679 and S4095 did not (hypothesis: M from `0x0000`, S0–S1023 from `0x0280`).
 and lists the write frames that would bring the current values back to the backup:
 only changed elements, at most 64 bytes per frame, whole words for D/C/R/T, and for bit
 devices whole bytes in which bits outside the latch range keep their current state. It
-refuses when the latch ranges or read spans differ. The write command text mirrors the
-read (`E1<area>` for `E0<area>`, `1` for the legacy map) and is **not hardware-qualified**;
-nothing is sent.
+refuses when the latch ranges or read spans differ. The write command mirrors the read
+(`E1<area>` for `E0<area>`, `1` for the legacy map). `E10` and `E16` are hardware-qualified
+(below); the legacy frame for C200–C255 is not, and each planned write says which. Nothing
+is sent.
 
 ## Not covered
 
