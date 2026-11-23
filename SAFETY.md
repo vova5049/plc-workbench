@@ -16,9 +16,11 @@ A PLC runs machines. This software can stop it and change its program. Read this
    `device-write --execute` also performs STOP, even for an internal M/D edit.
    Existing latched outputs can remain reset after RUN; the command does not
    automatically restore them. See [device debugger](docs/device-debugger.md).
-2. **Only RAM is written.** Retention across a power cycle has not been tested. Keep a GX Works2
-   project / independent backup of anything you care about. `dump` saves the program region only —
-   not parameters, comments or device memory.
+2. **Only RAM is written.** On one qualified CPU with a good battery a deployed program survived
+   a power cycle; other CPUs, a flat battery and memory cassettes are not tested. Keep a GX Works2
+   project / independent backup of anything you care about. `dump` saves the program region only.
+   `params` and `retain-dump` read parameters and latched values; nothing restores parameters,
+   comments or device memory yet.
 3. **Dry run is the default.** Without `--execute`, `deploy` never opens the port. With it, you
    must pass the SHA-256 of the image currently in the PLC (`dump`), so stale or foreign programs
    are not overwritten blindly. A backup of the live image is written before any change; an

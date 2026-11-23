@@ -59,9 +59,29 @@ counts rising edges of its condition, not scans. Scratch reset and original rest
 
 ## Not established
 
-Power-cycle retention of RAM writes; other CPU versions or memory layouts; automatic detection
-of program capacity; parameters/comments/device memory backup (`dump` covers the program region
-only); positioning/high-speed instructions; multi-PLC wiring.
+Other CPU versions or memory layouts; automatic detection of program capacity; parameter
+fields that were default in the single sample; parameter writes; comments; restore of latched
+device values; address-map qualification above D127/M255; fixed latch ranges (M1024+, S1000+,
+D512+, R); positioning/high-speed instructions; multi-PLC wiring.
+
+## <a id="power_cycle_20261123"></a>Program retention after a power cycle — 2026-11-23
+
+Same qualified CPU, battery reported OK (D8005). A full-region `deploy` added one rung that
+writes an unused D register every scan; `compare` confirmed the candidate. The owner removed
+CPU power for at least 30 s (POWER and RUN LEDs off) and restored it. After power-up the
+full-region image still equalled the candidate (header checksum valid, RUN, no error relay)
+and the marker register held the expected value. The original image was then restored and
+verified. Each full-region deploy STOP lasted about 71.8 s (32,000 bytes, current
+full-image verification path). Whether a memory cassette is fitted was not established.
+
+## <a id="parameters_20261123"></a>Parameter header — 2026-11-23
+
+GX Works2 *Read Parameter* reads parts of the 92-byte header at `0x18000`; the block at
+`0x08000` mirrors special registers D8000+. The header of the qualified CPU was compared
+field by field with the GX Works2 FX Parameter dialog of the project read from that CPU.
+Capacity, title and five latch ranges (including a non-default D range) matched. One
+sample only: see [parameters](parameters.md). `params` and `retain-dump` then read the
+CPU without writes; latched D/M values agreed with an independent raw read.
 
 ## extended_codec_campaign_20261107
 

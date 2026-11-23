@@ -1,0 +1,158 @@
+"""Parameter decoding and read-only retain backup on synthetic FX3U-default headers."""
+import json
+import struct
+import sys
+import threading
+
+import pytest
+
+from fx3u import cli, params, retain
+from fx3u.client import Session, frame
+
+DEFAULT_LATCH = {'M': {'start': 500, 'end': 1023}, 'S': {'start': 500, 'end': 999},
+                 'C16': {'start': 100, 'end': 199}, 'C32': {'start': 220, 'end': 255},
+                 'D': {'start': 200, 'end': 511}}
+
+
+def synthetic_header(latch=DEFAULT_LATCH, steps=8, title=b'BENCH'):
+    data = bytearray(92)
+    struct.pack_into('<HH', data, 0, steps, 0x1234)
+    data[0x08:0x30] = title.ljust(40, b' ')
+    return params.encode_latch(bytes(data), latch)
+
+
+def test_decode_default_ranges_and_raw_unmapped():
+    info = params.decode_parameters(synthetic_header())
+    assert info['latch'] == DEFAULT_LATCH
+    assert info['memory_capacity_steps'] == 8000
+    assert info['checksum_sum16'] == 0x1234
+    assert info['title'] == 'BENCH'
+    assert info['unmapped_hex'] == {'0x04': '00' * 4, '0x44': '00' * 24}
+    assert info['evidence_level'] == 'single_sample_gx_oracle'
+
+
+def test_decode_observed_word_encoding():
+    # Word values as stored: M 0x800+n, S n, C 0xE00+n, D 2n.
+    header = synthetic_header({**DEFAULT_LATCH, 'D': {'start': 100, 'end': 399}})
+    assert header[0x30:0x44] == struct.pack('<10H', 0x09F4, 0x0BFF, 0x01F4, 0x03E7, 0x0E64,
+                                           0x0EC7, 0x0EDC, 0x0EFF, 0x00C8, 0x031E)
+    assert params.decode_parameters(header)['latch']['D'] == {'start': 100, 'end': 399}
+
+
+@pytest.mark.parametrize('offset,value', [(0x30, 0x0000), (0x32, 0x0C00), (0x40, 0x00C9),
+                                          (0x3C, 0x0E10), (0x42, 0x0002)])
+def test_unknown_encodings_refused(offset, value):
+    header = bytearray(synthetic_header())
+    struct.pack_into('<H', header, offset, value)
+    with pytest.raises(ValueError):
+        params.decode_parameters(bytes(header))
+
+
+def test_wrong_length_and_non_ascii_title_refused():
+    with pytest.raises(ValueError):
+        params.decode_parameters(bytes(91))
+    header = bytearray(synthetic_header())
+    header[0x08] = 0xFF
+    with pytest.raises(ValueError):
+        params.decode_parameters(bytes(header))
+
+
+def test_plan_addresses_qualification_and_unsupported():
+    spans, unsupported = retain.plan(params.decode_parameters(synthetic_header()))
+    by = {s['kind']: s for s in spans}
+    assert (by['D']['address'], by['D']['bytes'], by['D']['map']) == (0x1000 + 400, 624, 'unverified_map')
+    assert (by['M']['address'], by['M']['bytes']) == (0x100 + 62, 66)
+    assert (by['S']['address'], by['S']['bytes']) == (62, 63)
+    assert (by['C16']['address'], by['C16']['bytes']) == (0x0A00 + 200, 200)
+    assert (by['C32']['address'], by['C32']['bytes']) == (0x0C00 + 80, 144)
+    small = retain.plan(params.decode_parameters(synthetic_header(
+        {**DEFAULT_LATCH, 'D': {'start': 100, 'end': 127}, 'M': {'start': 8, 'end': 255}})))[0]
+    assert {s['kind']: s['map'] for s in small}['D'] == 'qualified'
+    assert {s['kind']: s['map'] for s in small}['M'] == 'qualified'
+    assert {u['kind'] for u in unsupported} == {'M', 'S', 'D', 'R'}
+
+
+class Memory(Session):
+    """Answers legacy reads from a byte map; any write or mode command fails the test."""
+    def __init__(self, header):
+        self.lock = threading.RLock()
+        self.header, self.reads = header, []
+        self.memory = bytearray(0x2000)
+        struct.pack_into('<H', self.memory, 0x1000 + 2 * 210, 0xBEEF)
+        self.memory[0x100 + 500 // 8] |= 1 << (500 % 8)
+        self.memory[999 // 8] |= 1 << (999 % 8)
+        struct.pack_into('<I', self.memory, 0x0C00 + 4 * 55, 70000)
+
+    def exchange(self, tx):
+        if tx == frame('E0180005C'):
+            return frame(self.header.hex().upper())
+        raise AssertionError(tx)
+
+    def read(self, addr, count):
+        assert 1 <= count <= 254
+        self.reads.append((addr, count))
+        return bytes(self.memory[addr:addr + count])
+
+    def running(self):
+        return True
+
+    def close(self):
+        pass
+
+
+def test_dump_reads_only_and_decodes_values():
+    session = Memory(synthetic_header())
+    report, raw, header = retain.dump(session)
+    values = report['values']
+    assert values['D210'] == 0xBEEF and values['D200'] == 0
+    assert values['M500'] == 1 and values['M501'] == 0 and 'M499' not in values
+    assert values['S999'] == 1 and values['S500'] == 0
+    assert values['C255'] == 70000 and 'C219' not in values
+    assert len(values) == 312 + 524 + 500 + 100 + 36
+    assert all(count <= 254 for _, count in session.reads)
+    assert report['scope'] == 'read-only' and len(raw['D']) == 624
+
+
+def test_compare_reports_changes_and_ranges():
+    before = retain.dump(Memory(synthetic_header()))[0]
+    after = json.loads(json.dumps(before))
+    assert retain.compare(before, after)['match']
+    after['values']['D210'] = 1
+    result = retain.compare(before, after)
+    assert not result['match'] and result['changed'] == {'D210': {'before': 0xBEEF, 'after': 1}}
+    after['parameters']['latch']['D']['end'] = 400
+    assert not retain.compare(before, after)['latch_ranges_equal']
+
+
+def run_cli(monkeypatch, argv):
+    monkeypatch.setattr(sys, 'argv', ['fx3u', *argv])
+    cli.main()
+
+
+def test_cli_offline_and_live_read_only(monkeypatch, tmp_path, capsys):
+    header = synthetic_header()
+    (tmp_path / 'h.bin').write_bytes(header)
+    run_cli(monkeypatch, ['params-decode', str(tmp_path / 'h.bin')])
+    assert json.loads(capsys.readouterr().out)['latch'] == DEFAULT_LATCH
+
+    session = Memory(header)
+    monkeypatch.setattr(Session, 'open', lambda *args: session)
+    run_cli(monkeypatch, ['params', '--port', 'MOCK', '--wire-log', str(tmp_path / 'p.jsonl'),
+                          '--out-dir', str(tmp_path / 'p')])
+    assert json.loads(capsys.readouterr().out)['title'] == 'BENCH'
+    assert (tmp_path / 'p' / 'header.bin').read_bytes() == header
+
+    for name in ('a', 'b'):
+        run_cli(monkeypatch, ['retain-dump', '--port', 'MOCK', '--wire-log', str(tmp_path / f'{name}.jsonl'),
+                              '--out-dir', str(tmp_path / name)])
+        assert json.loads(capsys.readouterr().out)['values'] == 1472
+    run_cli(monkeypatch, ['retain-compare', str(tmp_path / 'a' / 'retain.json'), str(tmp_path / 'b' / 'retain.json')])
+    assert json.loads(capsys.readouterr().out)['match']
+
+
+def test_cli_params_unknown_encoding_exits_nonzero(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(Session, 'open', lambda *args: Memory(bytes(92)))
+    with pytest.raises(SystemExit) as exc:
+        run_cli(monkeypatch, ['params', '--port', 'MOCK', '--wire-log', str(tmp_path / 'p.jsonl')])
+    assert exc.value.code == 2
+    assert json.loads(capsys.readouterr().out)['decoded'] is False

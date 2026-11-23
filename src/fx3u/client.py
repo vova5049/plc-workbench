@@ -141,10 +141,14 @@ class Session:
     def region_size(self):
         return getattr(self, '_program_size', REGION_SIZE)
 
+    def read_header(self):
+        """Read-only: the 92-byte program/parameter header at 0x18000."""
+        return data_bytes(self.exchange(frame('E0180005C')), 92)
+
     def qualify_full_region(self):
         from .layout import qualify_program_header
         with self.lock:
-            header = data_bytes(self.exchange(frame('E0180005C')), 92)
+            header = self.read_header()
             layout = qualify_program_header(header)
             if layout.base != BASE:
                 raise ValueError('Qualified program base differs from this transport profile')

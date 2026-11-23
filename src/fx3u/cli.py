@@ -79,12 +79,22 @@ def main():
     lw.add_argument('--wire-log', type=Path, help='New JSONL file, exclusive creation; needed for --execute')
     lw.add_argument('--execute', action='store_true', help='Send the write (RUN required, one attempt, one read-back)')
     fleet.add_arguments(sub.add_parser('fleet-watch', help='Read-only polling of several named COM ports'))
-    for name in ('status', 'diagnostics', 'watch', 'monitor', 'device-write', 'dump', 'compare', 'deploy'):
-        cmd = sub.add_parser(name)
+    pd = sub.add_parser('params-decode', help='Offline: decode a saved 92-byte parameter header')
+    pd.add_argument('header', type=Path)
+    rc = sub.add_parser('retain-compare', help='Offline: compare two retain-dump retain.json files')
+    rc.add_argument('before', type=Path)
+    rc.add_argument('after', type=Path)
+    for name in ('status', 'diagnostics', 'watch', 'monitor', 'device-write', 'dump', 'compare', 'deploy',
+                 'params', 'retain-dump'):
+        helps = {'params': 'Read-only: read and decode CPU parameters (latch ranges, capacity, title)',
+                 'retain-dump': 'Read-only: back up latched D/M/S/C values from the parameter ranges'}
+        cmd = sub.add_parser(name, help=helps.get(name))
         cmd.add_argument('--port', required=True)
         cmd.add_argument('--wire-log', type=Path, required=True, help='New JSONL file, exclusive creation')
-        if name in ('dump', 'deploy'):
+        if name in ('dump', 'deploy', 'retain-dump'):
             cmd.add_argument('--out-dir', type=Path, required=True)
+        if name == 'params':
+            cmd.add_argument('--out-dir', type=Path, help='Also save header.bin and params.json')
         if name in ('compare', 'deploy'):
             cmd.add_argument('image', type=Path)
         if name in ('watch', 'monitor'):
@@ -235,6 +245,20 @@ def main():
     if args.command == 'fleet-watch':
         fleet.run(args, p)
         return
+    if args.command == 'params-decode':
+        from .params import decode_parameters
+        try:
+            print(json.dumps(decode_parameters(args.header.read_bytes()), indent=2))
+        except ValueError as exc:
+            p.error(str(exc))
+        return
+    if args.command == 'retain-compare':
+        from . import retain
+        result = retain.compare(retain.load(args.before), retain.load(args.after))
+        print(json.dumps(result, indent=2))
+        if not result['match']:
+            raise SystemExit(2)
+        return
     if args.command in ('disassemble', 'xref'):
         decoder, encoder = disassemble, assemble
         if args.command == 'xref' and args.experimental:
@@ -308,6 +332,36 @@ def main():
                         time.sleep(max(.1, args.interval))
             elif args.command == 'diagnostics':
                 print(json.dumps(session.diagnostics()))
+            elif args.command == 'params':
+                from .params import decode_parameters
+                header = session.read_header()
+                if args.out_dir:
+                    args.out_dir.mkdir(parents=True, exist_ok=False)
+                    (args.out_dir/'header.bin').write_bytes(header)
+                try:
+                    info = decode_parameters(header)
+                except ValueError as exc:
+                    print(json.dumps({'decoded': False, 'error': str(exc), 'header_hex': header.hex()}))
+                    raise SystemExit(2)
+                if args.out_dir:
+                    (args.out_dir/'params.json').write_text(json.dumps(info, indent=2)+'\n', encoding='utf-8')
+                print(json.dumps(info))
+            elif args.command == 'retain-dump':
+                from . import retain
+                args.out_dir.mkdir(parents=True, exist_ok=False)
+                header = session.read_header()
+                (args.out_dir/'header.bin').write_bytes(header)
+                try:
+                    report, raw, _ = retain.dump(session, header)
+                except ValueError as exc:
+                    p.error(str(exc))
+                for kind, data in raw.items():
+                    (args.out_dir/f'{kind}.bin').write_bytes(data)
+                (args.out_dir/'retain.json').write_text(json.dumps(report, indent=2)+'\n', encoding='utf-8')
+                print(json.dumps({'values': len(report['values']), 'spans': report['spans'],
+                                  'not_supported': [f"{u['kind']}{u['start']}-{u['end']}"
+                                                    for u in report['not_supported']],
+                                  'run': report['run']}))
             elif args.command == 'monitor':
                 from .devices import monitor
                 for i in range(args.count):
