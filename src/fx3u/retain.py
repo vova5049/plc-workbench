@@ -4,6 +4,7 @@ Ranges come from the decoded parameter header (MAP) plus the fixed CPU latch
 ranges (FIXED). Every span is read with addresses qualified on the bench CPU.
 """
 import json
+import time
 
 from .params import decode_parameters
 
@@ -236,29 +237,32 @@ def _save(directory, report, raw):
         (directory / f'{kind}.bin').write_bytes(data)
 
 
-def _mismatch(backup, report):
-    return sorted(k for k, v in backup['values'].items() if report['values'].get(k) != v)
-
-
-def _write_frames(session, writes, data_key):
+def _write_frames(session, writes, data_key, done=None):
     for w in writes:
         data = bytes.fromhex(w[data_key])
+        if done is not None:
+            done.append(w)
         session.write_device_area(w['address'], data, w['area'])
         if session.read_device_area(w['address'], len(data), w['area']) != data:
             raise ValueError(f"Read-back differs at area {w['area']} 0x{w['address']:04X}")
 
 
+class _Unchanged(ValueError):
+    """Values moved between planning and STOP; nothing was written."""
+
+
 def restore(session, backup, out_dir, *, execute=False, leave_stopped=False):
     """Restore latched values from a retain-dump ``backup`` report.
 
-    Reads the CPU (saved to out_dir/before), plans changed elements only and refuses
-    any frame whose write command is not hardware-qualified. Without ``execute`` it
-    stops there. With ``execute``: STOP (when RUN), write each frame and compare its
-    read-back, read every span again in STOP and require all backup values, then RUN
-    when the CPU was RUN (unless ``leave_stopped``). On failure it writes the
-    before-bytes of every planned frame back, verifies them against the before read
-    and returns to RUN when the CPU was RUN. No write is retried; no device outside
-    the planned frames is written.
+    Reads every span in the current mode (saved to out_dir/before) and plans changed
+    elements only; refuses any frame whose write command is not hardware-qualified.
+    Without ``execute`` it stops there. With ``execute``: STOP (when RUN); re-read each
+    planned frame and abort without writing if it no longer holds the planned
+    before-bytes; write each frame and compare its read-back; RUN when the CPU was RUN
+    (unless ``leave_stopped``). STOP therefore lasts only for the planned frames.
+    Values outside the frames are not written: they equalled the backup at planning.
+    On a failure after the first write, the before-bytes of the written frames are
+    written back with read-back, then RUN. No write is retried.
     """
     from pathlib import Path
     out_dir = Path(out_dir)
@@ -269,12 +273,13 @@ def restore(session, backup, out_dir, *, execute=False, leave_stopped=False):
         result = restore_plan(backup, current, raw)
         for w in result['writes']:
             span = next(s for s in current['spans'] if s['kind'] == w['kind'])
-            before = raw[w['kind']][w['address'] - span['address']:][:len(w['data_hex']) // 2]
-            w['before_hex'] = before.hex()
+            offset = w['address'] - span['address']
+            w['before_hex'] = raw[w['kind']][offset:offset + len(w['data_hex']) // 2].hex()
         (out_dir / 'plan.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
         report = {'ok': False, 'executed': False, 'write_frames': len(result['writes']),
                   'changed_values': result['changed_values'],
-                  'initial_run': current['run'], 'leave_stopped': leave_stopped}
+                  'initial_run': current['run'], 'leave_stopped': leave_stopped,
+                  'verification': 'per-frame read-back in STOP'}
         if result['unqualified_frames']:
             raise ValueError(f"{result['unqualified_frames']} planned frame(s) use a write command "
                              'that is not hardware-qualified; nothing was written')
@@ -283,34 +288,36 @@ def restore(session, backup, out_dir, *, execute=False, leave_stopped=False):
             return report
         was_running = current['run']
         report['executed'] = True
+        written = []
+        started = time.monotonic()
         try:
             if was_running:
                 session.set_running(False)
             if session.running():
-                raise ValueError('STOP verification failed before any write')
-            _write_frames(session, result['writes'], 'data_hex')
-            after, after_raw, _ = dump(session)
-            _save(out_dir / 'after', after, after_raw)
-            wrong = _mismatch(backup, after)
-            if wrong:
-                raise ValueError(f'{len(wrong)} value(s) differ from the backup after writing, '
-                                 f'first {wrong[0]}')
+                raise _Unchanged('STOP verification failed before any write')
+            for w in result['writes']:
+                size = len(w['before_hex']) // 2
+                if session.read_device_area(w['address'], size, w['area']).hex() != w['before_hex']:
+                    raise _Unchanged(f"Values at area {w['area']} 0x{w['address']:04X} changed "
+                                     'after planning; nothing was written')
+            _write_frames(session, result['writes'], 'data_hex', written)
             if was_running and not leave_stopped:
                 session.set_running(True)
+            report['stop_seconds'] = round(time.monotonic() - started, 3)
             report.update(ok=True, final_cpu_mode='RUN' if session.running() else 'STOP')
             return report
         except BaseException as exc:
             report['error'] = str(exc)
+            report['written_frames'] = len(written)
             try:
-                if session.running():
-                    session.set_running(False)
-                _write_frames(session, result['writes'], 'before_hex')
-                recovered, recovered_raw, _ = dump(session)
-                _save(out_dir / 'recovery', recovered, recovered_raw)
-                if _mismatch(current, recovered):
-                    raise ValueError('Recovered values differ from the before read')
-                report['recovery'] = 'before values restored'
-                if was_running and not leave_stopped:
+                if written:
+                    if session.running():
+                        session.set_running(False)
+                    _write_frames(session, written, 'before_hex')
+                    report['recovery'] = 'before bytes of written frames restored'
+                else:
+                    report['recovery'] = 'not needed: nothing was written'
+                if was_running and not leave_stopped and not session.running():
                     session.set_running(True)
             except BaseException as recovery_exc:
                 report['recovery'] = f'failed: {recovery_exc}'
@@ -318,4 +325,5 @@ def restore(session, backup, out_dir, *, execute=False, leave_stopped=False):
                 report['final_cpu_mode'] = 'RUN' if session.running() else 'STOP'
             except BaseException:
                 report['final_cpu_mode'] = 'unknown'
+            report['stop_seconds'] = round(time.monotonic() - started, 3)
             return report

@@ -378,7 +378,7 @@ def test_restore_executes_in_stop_and_returns_to_run(tmp_path):
     assert report['ok'] and report['final_cpu_mode'] == 'RUN' and report['changed_values'] == 2
     assert cpu.log[0] == 'STOP' and cpu.log[-1] == 'RUN' and sum(e[0] == 'W' for e in cpu.log[1:-1]) == 2
     assert struct.unpack_from('<H', cpu.extended[0], 0x4000 + 420)[0] == 0xBEEF
-    assert (tmp_path / 'r' / 'after' / 'retain.json').exists()
+    assert (tmp_path / 'r' / 'before' / 'retain.json').exists() and 'stop_seconds' in report
 
 
 def test_restore_dry_run_writes_nothing(tmp_path):
@@ -404,7 +404,7 @@ def test_restore_failure_recovers_before_values_and_run(tmp_path, fault):
     cpu = _changed_cpu(**fault)
     before = {a: bytes(m) for a, m in cpu.extended.items()}
     report = retain.restore(cpu, backup, tmp_path / 'r', execute=True)
-    assert not report['ok'] and report['recovery'] == 'before values restored'
+    assert not report['ok'] and report['recovery'] == 'before bytes of written frames restored'
     assert report['final_cpu_mode'] == 'RUN' and cpu.log[0] == 'STOP' and cpu.log[-1] == 'RUN'
     assert {a: bytes(m) for a, m in cpu.extended.items()} == before
 
@@ -422,3 +422,18 @@ def test_write_device_area_refuses_outside_qualified_windows():
                              (0x8000, b'1', 5), (0, b'1', 1), (0xFFFF, b'12', 6)]:
         with pytest.raises(ValueError):
             NoIO().write_device_area(addr, data, area)
+
+
+def test_restore_aborts_without_write_when_values_move_after_planning(tmp_path):
+    backup, _ = retain.load_dir(_dump_dir(tmp_path, 'b', Memory(synthetic_header())))
+    cpu = _changed_cpu()
+    original = cpu.set_running
+
+    def stop_and_program_moves(run):
+        original(run)
+        if not run:
+            struct.pack_into('<H', cpu.extended[6], 2 * 300, 100)   # program changed R300 before STOP
+    cpu.set_running = stop_and_program_moves
+    report = retain.restore(cpu, backup, tmp_path / 'r', execute=True)
+    assert not report['ok'] and report['recovery'] == 'not needed: nothing was written'
+    assert report['final_cpu_mode'] == 'RUN' and not any(e[0] == 'W' for e in cpu.log)

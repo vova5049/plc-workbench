@@ -100,14 +100,16 @@ is sent.
 ## Restore
 
 `fx3u retain-restore BACKUP_DIR --port --wire-log --out-dir [--execute] [--leave-stopped]`
-reads the CPU (saved to `before/`), writes `plan.json` and stops there without
-`--execute`. It refuses a plan with any frame whose write command is not qualified
-(today: C200–C255). With `--execute` it sends STOP (when RUN), writes each frame and
-compares its read-back, reads every span again in STOP (`after/`) and requires every
-backup value, then returns to RUN. On failure it writes the before-bytes of every planned
-frame back, verifies them (`recovery/`) and returns to RUN. Writes go only to device
-images (C, T, D, M, S, R), never to special devices. Status: dry run checked on the bench
-CPU (no write frame sent); `--execute` is covered by host tests, not yet by a bench run.
+reads every span in the current mode (saved to `before/`, about 3 minutes with R), writes
+`plan.json` and stops there without `--execute`. It refuses a plan with any frame whose
+write command is not qualified (today: C200–C255). With `--execute` it sends STOP (when
+RUN), re-reads each planned frame and aborts without writing if the program changed it
+after planning, writes each frame with read-back, and returns to RUN; STOP lasts only for
+the planned frames. Values outside the frames are not written: they equalled the backup
+when planned. After a failure that follows a write, the before-bytes of the written frames
+are written back, then RUN. Writes go only to device images (C, T, D, M, S, R), never to
+special devices. Status: dry run checked on the bench CPU (no write frame sent);
+`--execute` is covered by host tests with injected faults, not yet by a bench run.
 
 ## Not covered
 
