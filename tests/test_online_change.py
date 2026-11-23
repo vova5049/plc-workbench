@@ -20,12 +20,15 @@ PLUS_IL = 'LD M0\nOUT M1\nLD M2\nMOV K234 D101\nLD M8000\nOUT M255\nEND'
 
 
 class Cpu(Session):
-    def __init__(self, data, ignore_fc=False):
+    def __init__(self, data, ignore_fc=False, fail_after_fc=0):
         self.lock = threading.RLock()
         self.memory, self.frames, self.ignore_fc = bytearray(data), [], ignore_fc
+        self.fail_after_fc, self.fc_count = fail_after_fc, 0
         self._program_size = SIZE
 
     def image(self):
+        if self.fail_after_fc and self.fc_count >= self.fail_after_fc:
+            raise OSError('port lost')
         return bytes(self.memory)
 
     def exchange(self, tx):
@@ -38,7 +41,10 @@ class Cpu(Session):
         if body.startswith('E0'):
             off, count = int(body[2:7], 16) - BASE, int(body[7:9], 16)
             return frame(self.memory[off:off + count].hex().upper())
+        if self.fail_after_fc and self.fc_count >= self.fail_after_fc:
+            raise OSError('port lost')
         if body.startswith('FC'):
+            self.fc_count += 1
             off, old, new = int(body[2:7], 16) - BASE, int(body[7:11], 16), int(body[11:15], 16)
             data = bytes.fromhex(body[15:])
             assert len(data) == new
@@ -108,3 +114,27 @@ def test_replace_range_checked_before_io():
     with pytest.raises(ValueError):
         cpu.status_bit(8037)
     assert cpu.frames == []
+
+
+def test_ignored_frame_is_not_reported_as_rolled_back(tmp_path):
+    base = image(BASE_IL)
+    report = online.execute(Cpu(base, ignore_fc=True), online.digest(base), image(PLUS_IL),
+                            tmp_path / 'a')
+    assert not report['rolled_back'] and report['read_errors'] == {}
+
+
+def test_report_written_when_link_fails_after_change(tmp_path):
+    base = image(BASE_IL)
+    cpu = Cpu(base, fail_after_fc=1)
+    report = online.execute(cpu, online.digest(base), image(PLUS_IL), tmp_path / 'a')
+    assert not report['ok'] and not report['rolled_back']
+    assert report['after_sha256'] is None and report['after_matches_target'] is None
+    assert {'rollback', 'after'} <= set(report['read_errors'])
+    assert (tmp_path / 'a' / 'report.json').exists()
+    assert not (tmp_path / 'a' / 'after.bin').exists()
+
+
+def test_frame_uses_client_base():
+    from fx3u import client
+    change, _ = online.plan(image(BASE_IL), image(PLUS_IL))
+    assert change['frame'].startswith(f"FC{client.BASE + change['offset']:05X}")

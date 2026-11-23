@@ -18,7 +18,7 @@ program back. If the result differs, it sends the reverse FC frame.
 import json
 import time
 
-from .client import digest
+from .client import BASE, digest
 from .experimental_codec import assemble, disassemble
 
 UNIT = 64
@@ -75,7 +75,7 @@ def plan(current, candidate):
     return {'current_sha256': digest(current), 'candidate_sha256': digest(candidate),
             'old_end_offset': old_end, 'new_end_offset': new_end,
             'offset': start, 'old': old_block.hex(), 'new': new_block.hex(),
-            'frame': f"FC{0x1805C + start:05X}{len(old_block):04X}{len(new_block):04X}{new_block.hex().upper()}",
+            'frame': f"FC{BASE + start:05X}{len(old_block):04X}{len(new_block):04X}{new_block.hex().upper()}",
             'temporary_stop': False}, candidate
 
 
@@ -111,15 +111,35 @@ def execute(session, expected_sha256, candidate, out_dir):
             if after != candidate:
                 raise OnlineChangeRefused('Program read-back differs from the candidate')
         except Exception as exc:
-            error = str(exc)
-            if session.read_program(change['offset'], len(new)) == new:
-                _apply(session, change['offset'], new, old)
-            after = session.image()
-        (out_dir / 'after.bin').write_bytes(after)
-        report = {'ok': error is None, 'error': error, 'rolled_back': error is not None,
-                  'after_sha256': digest(after),
-                  'after_matches_target': after == (current if error else candidate),
-                  'run_before': was_running, 'run_after': session.running(),
-                  'lowest_error_relay': session.diagnostics()['lowest_error_relay'], 'plan': change}
+            error, after = str(exc), None
+        rolled_back, read_errors = False, {}
+        if error is not None:
+            try:
+                if session.read_program(change['offset'], len(new)) == new:
+                    _apply(session, change['offset'], new, old)
+                    rolled_back = True          # only when the reverse frame was applied
+            except Exception as exc:
+                read_errors['rollback'] = str(exc)
+            after = _read(read_errors, 'after', session.image)
+        if after is not None:
+            (out_dir / 'after.bin').write_bytes(after)
+        relay = _read(read_errors, 'diagnostics', session.diagnostics)
+        report = {'ok': error is None, 'error': error, 'rolled_back': rolled_back,
+                  'after_sha256': digest(after) if after is not None else None,
+                  'after_matches_target': (after == (current if error else candidate)
+                                           if after is not None else None),
+                  'run_before': was_running,
+                  'run_after': _read(read_errors, 'run_after', session.running),
+                  'lowest_error_relay': relay['lowest_error_relay'] if relay else None,
+                  'read_errors': read_errors, 'plan': change}
         (out_dir / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
         return report
+
+
+def _read(errors, name, read):
+    """Read for the report; a failure is recorded, so report.json is always written."""
+    try:
+        return read()
+    except Exception as exc:
+        errors[name] = str(exc)
+        return None

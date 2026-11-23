@@ -19,6 +19,9 @@ block, as GX does (the bench frame was byte-identical to GX's). Block limit: 64 
 (larger changes: `deploy`). Before the frame: live SHA equals `--expected-sha256`, END
 address and old bytes as planned. After it: M8105 OFF, new END address, full program
 read-back equal to the candidate; otherwise the reverse `FC` frame is sent.
+`report.json` is always written. `rolled_back` is true only when the reverse frame was
+applied; a failed rollback or report read is listed in `read_errors`, and fields that
+could not be read are `null`.
 
 A plain extended write `E1` into the program area in RUN is acknowledged but not applied;
 the CPU needs `FC`.
