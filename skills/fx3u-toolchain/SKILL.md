@@ -85,7 +85,8 @@ mixed-case strings and escaped quotes need separate qualification.
 3. `dump` saves a program window, not a complete PLC backup. It excludes parameters,
    retained devices and comments. Read parameters with `params` and latched values
    with `retain-dump` (both read-only; see docs/parameters.md for map qualification).
-   Comments and fixed latch ranges (M1024+, S1000+, D512+, R) are not covered. `--full-region` requires the qualified header
+   `retain-dump` covers parameter and fixed latch ranges (incl. D512+, M1024+, S1000+, R).
+   Comments are not covered. `--full-region` requires the qualified header
    and checksum; it is not a generic initializer for a new CPU.
 4. Prepare `deploy` without `--execute`, matching the candidate codec, selected
    window and expected live SHA-256. Only the explicitly authorized execution

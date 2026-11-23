@@ -94,9 +94,12 @@ def test_plan_addresses_qualification_and_unsupported():
         {**DEFAULT_LATCH, 'D': {'start': 100, 'end': 127}, 'M': {'start': 8, 'end': 255}})))[0]
     assert {s['kind']: s['map'] for s in small}['D'] == 'qualified'
     assert {s['kind']: s['map'] for s in small}['M'] == 'qualified'
-    assert {u['kind'] for u in unsupported} == {'S', 'R'}
+    assert unsupported == []
     assert (by['D_fixed']['address'], by['D_fixed']['bytes'], by['D_fixed']['map']) == (0x4400, 14976, 'qualified')
-    assert (by['M_fixed']['address'], by['M_fixed']['bytes'], by['M_fixed']['map']) == (0x80, 832, 'unverified_map')
+    assert (by['M_fixed']['address'], by['M_fixed']['bytes'], by['M_fixed']['area']) == (0x8880, 832, 0)
+    assert (by['S_fixed']['address'], by['S_fixed']['bytes']) == (0x8D5D, 387)
+    assert (by['R']['address'], by['R']['bytes'], by['R']['area']) == (0, 65536, 6)
+    assert all(s['map'] == 'qualified' for s in spans if s['area'] != 'legacy')
 
 
 class Memory(Session):
@@ -109,9 +112,11 @@ class Memory(Session):
         self.memory[0x100 + 500 // 8] |= 1 << (500 % 8)
         self.memory[999 // 8] |= 1 << (999 % 8)
         struct.pack_into('<I', self.memory, 0x0C00 + 4 * 55, 70000)
-        self.extended = bytearray(0x84F4)
-        struct.pack_into('<H', self.extended, 0x4000 + 2 * 7999, 4321)
-        self.extended[0x80] = 1
+        self.extended = {0: bytearray(0x10000), 6: bytearray(0x10000)}
+        struct.pack_into('<H', self.extended[0], 0x4000 + 2 * 7999, 4321)
+        self.extended[0][0x8880] = 1
+        self.extended[0][0x8CE0 + 4095 // 8] = 0x80
+        struct.pack_into('<H', self.extended[6], 0, 12345)
         self.extended_reads = []
 
     def exchange(self, tx):
@@ -124,10 +129,10 @@ class Memory(Session):
         self.reads.append((addr, count))
         return bytes(self.memory[addr:addr + count])
 
-    def read_device_area(self, addr, count):
-        assert 1 <= count <= 254 and addr + count <= 0x84F4
+    def read_device_area(self, addr, count, area=0):
+        assert 1 <= count <= 254 and area in (0, 6)
         self.extended_reads.append((addr, count))
-        return bytes(self.extended[addr:addr + count])
+        return bytes(self.extended[area][addr:addr + count])
 
     def running(self):
         return True
@@ -146,7 +151,8 @@ def test_dump_reads_only_and_decodes_values():
     assert values['C255'] == 70000 and 'C219' not in values
     assert values['D7999'] == 4321 and values['D512'] == 0
     assert values['M1024'] == 1 and values['M7679'] == 0
-    assert len(values) == 312 + 524 + 500 + 100 + 36 + 7488 + 6656
+    assert values['S4095'] == 1 and values['S1000'] == 0 and values['R0'] == 12345
+    assert len(values) == 312 + 524 + 500 + 100 + 36 + 7488 + 6656 + 3096 + 32768
     assert all(count <= 254 for _, count in session.extended_reads)
     assert all(count <= 254 for _, count in session.reads)
     assert report['scope'] == 'read-only' and len(raw['D']) == 624
@@ -184,7 +190,7 @@ def test_cli_offline_and_live_read_only(monkeypatch, tmp_path, capsys):
     for name in ('a', 'b'):
         run_cli(monkeypatch, ['retain-dump', '--port', 'MOCK', '--wire-log', str(tmp_path / f'{name}.jsonl'),
                               '--out-dir', str(tmp_path / name)])
-        assert json.loads(capsys.readouterr().out)['values'] == 1472 + 7488 + 6656
+        assert json.loads(capsys.readouterr().out)['values'] == 1472 + 7488 + 6656 + 3096 + 32768
     run_cli(monkeypatch, ['retain-compare', str(tmp_path / 'a' / 'retain.json'), str(tmp_path / 'b' / 'retain.json')])
     assert json.loads(capsys.readouterr().out)['match']
 
@@ -200,7 +206,7 @@ def test_cli_params_unknown_encoding_exits_nonzero(monkeypatch, tmp_path, capsys
 def test_qualified_bounds_and_beyond():
     spans = retain.plan(params.decode_parameters(synthetic_header(
         {**DEFAULT_LATCH, 'D': {'start': 100, 'end': 399}})))[0]
-    assert all(s['map'] == 'qualified' for s in spans if s['kind'] != 'M_fixed')
+    assert all(s['map'] == 'qualified' for s in spans)
     default = {s['kind']: s['map'] for s in retain.plan(params.decode_parameters(synthetic_header()))[0]}
     assert default['D'] == 'unverified_map'
 
@@ -218,7 +224,8 @@ class HandshakePort:
 
 
 @pytest.mark.parametrize('replies,ok', [([b'\x06'], True), ([b'\x15', b'\x06'], True),
-                                        ([b'\x15', b'\x15'], False)])
+                                        ([b'\x15', b'\x15', b'\x06'], True),
+                                        ([b'\x15', b'\x15', b'\x15', b'\x06'], False)])
 def test_handshake_retries_once_after_nak(replies, ok):
     session = Session(HandshakePort(replies))
     if ok:
@@ -226,10 +233,10 @@ def test_handshake_retries_once_after_nak(replies, ok):
     else:
         with pytest.raises(ValueError):
             session.handshake(retry_delay=0)
-    assert len(session.port.written) == min(len(replies), 2)
+    assert len(session.port.written) == min(len(replies), 3)
 
 
-@pytest.mark.parametrize('addr,count', [(0x84F4, 1), (0x84F0, 5), (0, 0), (0, 255), (-1, 2)])
+@pytest.mark.parametrize('addr,count', [(0x84F4, 1), (0x84F0, 5), (0x87FE, 2), (0x99C9, 2), (0, 0), (0, 255), (-1, 2)])
 def test_extended_area_window_refused_before_io(addr, count):
     class NoIO(Session):
         def __init__(self):
@@ -239,3 +246,15 @@ def test_extended_area_window_refused_before_io(addr, count):
             raise AssertionError('no I/O expected')
     with pytest.raises(ValueError):
         NoIO().read_device_area(addr, count)
+
+
+def test_extended_area_codes_refused_before_io():
+    class NoIO(Session):
+        def __init__(self):
+            self.lock = threading.RLock()
+
+        def exchange(self, tx):
+            raise AssertionError('no I/O expected')
+    for area in (1, 5, 7):
+        with pytest.raises(ValueError):
+            NoIO().read_device_area(0, 2, area)

@@ -57,18 +57,22 @@ non-zero position checked, and a GX write of S500/S999 changed exactly those two
 Each span is one contiguous read, so correct values at known positions confirm its base
 and stride. Spans beyond these bounds (D400–D511) are marked `unverified_map`.
 
-Fixed latch ranges use the extended device area (`E00`, read-only, window
-`0x0000–0x84F3` that the bench CPU answered):
+Fixed latch ranges use read-only extended device reads `E0<area>` (address 4 hex digits,
+count up to 254 B). The client accepts only windows the bench CPU answered with data:
+area 0 `0x0000–0x84F3` and `0x8800–0x99C9`, area 6 `0x0000–0xFFFF`.
 
-| Range | Address | Status |
+| Range | Read | Evidence |
 |---|---|---|
-| D512–D7999 | `0x4000 + 2 × n` | qualified: D100–D120, D514/D516, D611–D630 equal GX values |
-| M1024–M7679 | bit-packed from `0x0000` | `unverified_map`: M0–M1023 equal the legacy map byte for byte; M1024+ held no non-zero value |
-| S1000–S4095, R0–R32767 | unknown | `not_supported` |
+| D512–D7999 | area 0, `0x4000 + 2 × n` | D100–D120, D514/D516, D611–D630 equal GX values |
+| M1024–M7679 | area 0, bit-packed from `0x8800` | GX write M1024/M7679 ON changed exactly those bits; M0–M1023 there equal the legacy map |
+| S1000–S4095 | area 0, bit-packed from `0x8CE0` | GX write S1000/S4095 ON changed exactly those bits |
+| R0–R32767 | area 6, `2 × n` | GX write R0 = 12345 and R32767 = 23456 read back at `0x0000` and `0xFFFE` |
 
-The CPU also answered `0x88EC–0x99C9` and refused `0x84F4–0x88EB` and `0x99CA–0xFFFF`;
-the content of the answered upper window is not identified. Fixed latch ranges (M1024–M7679, S1000–S4095,
-D512–D7999, R) are outside this map; the report lists them under `not_supported`.
+All test writes were reset to 0; a full `retain-dump` afterwards matched the earlier dump
+for every common value, and every new S/R value was 0. Area 0 below `0x0400` also holds a
+second, shorter M/S image: M1024 at `0x0080` and S1000 at `0x02FD` followed the writes,
+M7679 and S4095 did not (hypothesis: M from `0x0000`, S0–S1023 from `0x0280`).
+`retain-dump` uses the full image at `0x8800`.
 
 ## Not covered
 

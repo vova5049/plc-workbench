@@ -20,19 +20,21 @@ MAP = {
     'C16': (0x0A00, 2, 199, 199),
     'C32': (0x0C00, 4, 255, 255),
 }
-# Latched by the CPU regardless of parameters (FX3U documentation). Read through the
-# extended device area (E00): D0.. at 0x4000 + 2n (qualified on the bench CPU against
-# GX values, including D514/D516); M0.. bit-packed from 0x0000 (M0-M1023 equal the
-# legacy map byte for byte; M1024+ not yet confirmed by a non-zero value).
-# name: device letter, E00 base, bytes per element (0 = bit), start, end, qualification
-FIXED_E00 = {'D_fixed': ('D', 0x4000, 2, 512, 7999, 'qualified'),
-             'M_fixed': ('M', 0x0000, 0, 1024, 7679, 'unverified_map')}
-FIXED_UNSUPPORTED = {'S': (1000, 4095), 'R': (0, 32767)}
+# Latched by the CPU regardless of parameters (FX3U documentation). Read through
+# extended device reads E0<area>, qualified on the bench CPU 2026-11-23 by GX values
+# (D) and GX write/reset tests (M1024, M7679, S1000, S4095, R0, R32767):
+# D at area 0, 0x4000 + 2n; M bit-packed from area 0, 0x8800; S from area 0, 0x8CE0;
+# R at area 6, 2n. name: device, area, base, bytes per element (0 = bit), start, end
+FIXED = {'D_fixed': ('D', 0, 0x4000, 2, 512, 7999),
+         'M_fixed': ('M', 0, 0x8800, 0, 1024, 7679),
+         'S_fixed': ('S', 0, 0x8CE0, 0, 1000, 4095),
+         'R': ('R', 6, 0x0000, 2, 0, 32767)}
 CHUNK = 254
 
 
 def plan(params):
-    """List read spans for the parameter latch ranges plus unsupported fixed ranges."""
+    """List read spans for the parameter latch ranges and the fixed latch ranges.
+    ``unsupported`` stays in the report format and is empty while every range is mapped."""
     spans, unsupported = [], []
     for kind, rng in params['latch'].items():
         base, size, top, qualified = MAP[kind]
@@ -45,16 +47,14 @@ def plan(params):
         spans.append({'kind': kind, 'device': kind[0], 'size': size, 'area': 'legacy',
                       'start': start, 'end': end, 'address': address, 'bytes': length,
                       'map': 'qualified' if end <= qualified else 'unverified_map'})
-    for kind, (device, base, size, start, end, status) in FIXED_E00.items():
+    for kind, (device, area, base, size, start, end) in FIXED.items():
         if size:
             address, length = base + size * start, size * (end - start + 1)
         else:
             address, length = base + start // 8, end // 8 - start // 8 + 1
-        spans.append({'kind': kind, 'device': device, 'size': size, 'area': 'e00',
+        spans.append({'kind': kind, 'device': device, 'size': size, 'area': area,
                       'start': start, 'end': end, 'address': address, 'bytes': length,
-                      'map': status})
-    for kind, (start, end) in FIXED_UNSUPPORTED.items():
-        unsupported.append({'kind': kind, 'start': start, 'end': end, 'status': 'not_supported'})
+                      'map': 'qualified'})
     return spans, unsupported
 
 
@@ -78,8 +78,9 @@ def dump(session, header=None):
             data = b''
             while len(data) < span['bytes']:
                 count = min(CHUNK, span['bytes'] - len(data))
-                read = session.read_device_area if span['area'] == 'e00' else session.read
-                data += read(span['address'] + len(data), count)
+                address = span['address'] + len(data)
+                data += (session.read(address, count) if span['area'] == 'legacy'
+                         else session.read_device_area(address, count, span['area']))
             raw[span['kind']] = data
             values.update(_decode(span, data))
         return {'parameters': params, 'spans': spans, 'not_supported': unsupported,

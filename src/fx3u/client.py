@@ -89,16 +89,16 @@ class Session:
     def close(self):
         self.port.close()
 
-    def handshake(self, retry_delay=.2):
-        """ENQ/ACK. One retry after NAK only: the qualified CPU answered the first
-        ENQ after a GX Works2 monitoring session with NAK, then ACK."""
-        try:
-            self.ack(b'\x05')
-        except ValueError as exc:
-            if 'NAK' not in str(exc):
-                raise
-            time.sleep(retry_delay)
-            self.ack(b'\x05')
+    def handshake(self, retry_delay=.5, attempts=3):
+        """ENQ/ACK, repeated only after NAK (at most ``attempts`` ENQ). The qualified CPU
+        answered ENQ with NAK for up to ~0.3 s after a GX Works2 monitoring session."""
+        for attempt in range(attempts):
+            try:
+                return self.ack(b'\x05')
+            except ValueError as exc:
+                if 'NAK' not in str(exc) or attempt == attempts - 1:
+                    raise
+                time.sleep(retry_delay)
 
     def exchange(self, tx):
         with self.lock:
@@ -152,12 +152,17 @@ class Session:
     def region_size(self):
         return getattr(self, '_program_size', REGION_SIZE)
 
-    def read_device_area(self, addr, count):
-        """Read-only extended device area (E00). Accepted window: 0x0000-0x84F3, the
-        contiguous span the bench CPU answered (M/D, D8000+); other addresses are refused."""
-        if not 1 <= count <= BLOCK or addr < 0 or addr + count > 0x84F4:
+    # Read-only E0<area> windows the bench CPU answered with data (2026-11-23 probe).
+    # Area 0: bits/words from 0x0000 (legacy-sized M/S, D at 0x4000, D8000 at 0x8000) and
+    # 0x8800 (full M and S images). Area 6: file registers R0-R32767 at 2n.
+    DEVICE_AREAS = {0: ((0x0000, 0x84F4), (0x8800, 0x99CA)), 6: ((0x0000, 0x10000),)}
+
+    def read_device_area(self, addr, count, area=0):
+        """Read-only extended device read (E0<area>); refuses addresses outside DEVICE_AREAS."""
+        windows = self.DEVICE_AREAS.get(area, ())
+        if not 1 <= count <= BLOCK or not any(lo <= addr and addr + count <= hi for lo, hi in windows):
             raise ValueError('Outside the observed extended device area')
-        return data_bytes(self.exchange(frame(f'E00{addr:04X}{count:02X}')), count)
+        return data_bytes(self.exchange(frame(f'E0{area}{addr:04X}{count:02X}')), count)
 
     def read_header(self):
         """Read-only: the 92-byte program/parameter header at 0x18000."""

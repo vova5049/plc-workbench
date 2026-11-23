@@ -61,8 +61,7 @@ counts rising edges of its condition, not scans. Scratch reset and original rest
 
 Other CPU versions or memory layouts; automatic detection of program capacity; parameter
 fields that were default in the single sample; parameter writes; comments; restore of latched
-device values; legacy-map addresses D400–D511; fixed latch ranges M1024+ (unconfirmed),
-S1000+ and R; positioning/high-speed instructions; multi-PLC wiring.
+device values; legacy-map addresses D400–D511; positioning/high-speed instructions; multi-PLC wiring.
 
 ## <a id="power_cycle_20261123"></a>Program retention after a power cycle — 2026-11-23
 
@@ -127,3 +126,13 @@ Read-only probes on the same CPU: `E00` address `0x4000 + 2n` returned Dn (D100,
 D110, D120 equal the legacy map; D514, D516 and D611–D630 equal GX monitor values);
 `E00 0x0000–0x007F` equals legacy M0–M1023 byte for byte. A full scan answered
 `0x0000–0x84F3` and `0x88EC–0x99C9` and refused the rest. No write was made.
+
+## <a id="fixed_latch_writes_20261123"></a>Fixed latch write/reset test — 2026-11-23
+
+With the owner's consent, GX Works2 *Modify Value* set M1024, M7679, S1000, S4095 ON and
+R0 = 12345, R32767 = 23456, then reset all to 0. Full area-0 scans before and after showed
+only those bits changed (plus special relays M8008–M8015, which change on their own). R
+was not in area 0; `E06` returned R0 at `0x0000` and R32767 at `0xFFFE`. A read-only probe
+of area codes 2–9 at address 0: areas 2–4 returned `FFFF`, area 5 `0000`, area 7 only ACK
+(no data; not used again), areas 8–9 NAK. CPU stayed RUN with no error. After a GX
+monitoring session, ENQ was answered with NAK for up to ~0.3 s.
