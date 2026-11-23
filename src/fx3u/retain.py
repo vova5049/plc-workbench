@@ -121,6 +121,80 @@ def dump(session, header=None):
                 'values': values, 'run': session.running(), 'scope': 'read-only'}, raw, header
 
 
+WRITE_UNIT = 64  # bytes per planned write frame
+
+
+def _encode(span, raw, values):
+    """Span bytes with the device values from ``values`` applied over ``raw``.
+
+    Bits outside the span that share a byte with it keep their ``raw`` (current) state."""
+    data, device, size, start, end = bytearray(raw), span['device'], span['size'], span['start'], span['end']
+    offset = start - start % 8
+    for n in range(start, end + 1):
+        value = values[f'{device}{n}']
+        if size:
+            data[(n - start) * size:(n - start + 1) * size] = value.to_bytes(size, 'little')
+        else:
+            mask = 1 << (n % 8)
+            index = (n - offset) // 8
+            data[index] = data[index] | mask if value else data[index] & ~mask
+    return bytes(data)
+
+
+def _frame_text(area, address, data):
+    head = '1' if area == 'legacy' else f'E1{area}'
+    return f'{head}{address:04X}{len(data):02X}{data.hex().upper()}'
+
+
+def restore_plan(backup, current, current_raw):
+    """Plan writes that would bring the current values back to ``backup``. Plans only.
+
+    Refuses when the latch ranges differ or a backup value is missing. Every write
+    covers changed bytes only, at most WRITE_UNIT bytes, in the span's own read area;
+    the write command text mirrors the read (E1<area> for E0<area>, 1 for legacy 0)
+    and is NOT hardware-qualified."""
+    if backup['parameters']['latch'] != current['parameters']['latch']:
+        raise ValueError('Latch ranges differ between backup and CPU; refusing to plan a restore')
+    if backup['spans'] != current['spans']:
+        raise ValueError('Read spans differ between backup and CPU; refusing to plan a restore')
+    writes = []
+    for span in current['spans']:
+        raw = current_raw[span['kind']]
+        names = [f"{span['device']}{n}" for n in range(span['start'], span['end'] + 1)]
+        missing = [n for n in names if n not in backup['values']]
+        if missing:
+            raise ValueError(f'Backup has no value for {missing[0]}')
+        target = _encode(span, raw, backup['values'])
+        diff = [(_offset(span, n), n) for n in names if backup['values'][n] != current['values'][n]]
+        size = span['size'] or 1
+        differs = [target[k:k + size] != raw[k:k + size] for k in range(0, len(target), size)]
+        k = 0
+        while k < len(differs):
+            if not differs[k]:
+                k += 1
+                continue
+            first = k
+            while k < len(differs) and differs[k] and (k - first + 1) * size <= WRITE_UNIT:
+                k += 1
+            i, j = first * size, k * size
+            data = target[i:j]
+            changed = [n for offset, n in diff if i <= offset < j]
+            writes.append({'kind': span['kind'], 'area': span['area'],
+                           'address': span['address'] + i, 'data_hex': data.hex(),
+                           'devices': changed,
+                           'command': _frame_text(span['area'], span['address'] + i, data)})
+    return {'writes': writes, 'changed_values': sum(len(w['devices']) for w in writes),
+            'write_frames': len(writes),
+            'scope': 'plan-only', 'write_path': 'not hardware-qualified'}
+
+
+def _offset(span, name):
+    n = int(name[1:])
+    if span['size']:
+        return (n - span['start']) * span['size']
+    return (n - (span['start'] - span['start'] % 8)) // 8
+
+
 def compare(before, after):
     """Return changed, missing and added keys between two retain-dump reports."""
     a, b = before['values'], after['values']
@@ -134,3 +208,15 @@ def compare(before, after):
 
 def load(path):
     return json.loads(open(path, encoding='utf-8').read())
+
+
+def load_dir(path):
+    """Load a retain-dump output directory: (report, raw bytes per span kind)."""
+    from pathlib import Path
+    path = Path(path)
+    report = load(path / 'retain.json')
+    raw = {s['kind']: (path / f"{s['kind']}.bin").read_bytes() for s in report['spans']}
+    for s in report['spans']:
+        if len(raw[s['kind']]) != s['bytes']:
+            raise ValueError(f"{s['kind']}.bin has {len(raw[s['kind']])} bytes, expected {s['bytes']}")
+    return report, raw

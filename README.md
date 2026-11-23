@@ -149,6 +149,7 @@ fx3u retain-ranges --port COM6 --wire-log logs/ranges.jsonl                     
 fx3u retain-ranges --header backup/retain/header.bin                                # offline, same from a saved header
 fx3u retain-dump --port COM6 --wire-log logs/retain.jsonl --out-dir backup/retain   # read-only: all latched values (D/M/S/C/R/T)
 fx3u retain-compare backup/retain-a/retain.json backup/retain-b/retain.json        # offline
+fx3u retain-restore-plan backup/retain-a backup/retain-b --out plan.json          # offline: writes that would restore a (plan only)
 ```
 
 Deploy is a **dry run** unless `--execute` is given, and it needs the SHA-256 of the image you

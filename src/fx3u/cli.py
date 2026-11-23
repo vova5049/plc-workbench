@@ -86,6 +86,11 @@ def main():
     rr.add_argument('--port')
     rr.add_argument('--wire-log', type=Path, help='New JSONL file, exclusive creation (live read)')
     rr.add_argument('--header', type=Path, help='Offline: saved 92-byte header.bin')
+    rp = sub.add_parser('retain-restore-plan', help='Offline: plan the writes that would restore a '
+                        'retain-dump backup over a newer retain-dump (plan only, nothing is sent)')
+    rp.add_argument('backup', type=Path, help='retain-dump output directory to restore')
+    rp.add_argument('current', type=Path, help='retain-dump output directory of the CPU now')
+    rp.add_argument('--out', type=Path, help='Write the plan JSON here (new file)')
     rc = sub.add_parser('retain-compare', help='Offline: compare two retain-dump retain.json files')
     rc.add_argument('before', type=Path)
     rc.add_argument('after', type=Path)
@@ -277,6 +282,20 @@ def main():
             print(json.dumps(retain.ranges(decode_parameters(header)), indent=2))
         except ValueError as exc:
             p.error(str(exc))
+        return
+    if args.command == 'retain-restore-plan':
+        from . import retain
+        try:
+            backup, _ = retain.load_dir(args.backup)
+            current, raw = retain.load_dir(args.current)
+            result = retain.restore_plan(backup, current, raw)
+        except (OSError, ValueError) as exc:
+            p.error(str(exc))
+        if args.out:
+            with args.out.open('x', encoding='utf-8') as out:
+                json.dump(result, out, indent=2)
+                out.write('\n')
+        print(json.dumps({k: v for k, v in result.items() if k != 'writes'}))
         return
     if args.command == 'retain-compare':
         from . import retain

@@ -86,7 +86,17 @@ second, shorter M/S image: M1024 at `0x0080` and S1000 at `0x02FD` followed the 
 M7679 and S4095 did not (hypothesis: M from `0x0000`, S0–S1023 from `0x0280`).
 `retain-dump` uses the full image at `0x8800`.
 
+## Restore plan (no write)
+
+`fx3u retain-restore-plan BACKUP_DIR CURRENT_DIR` compares two `retain-dump` directories
+and lists the write frames that would bring the current values back to the backup:
+only changed elements, at most 64 bytes per frame, whole words for D/C/R/T, and for bit
+devices whole bytes in which bits outside the latch range keep their current state. It
+refuses when the latch ranges or read spans differ. The write command text mirrors the
+read (`E1<area>` for `E0<area>`, `1` for the legacy map) and is **not hardware-qualified**;
+nothing is sent.
+
 ## Not covered
 
-Parameter writes, restore of latched values, comments, keyword protection and memory
+Parameter writes, executing a restore, comments, keyword protection and memory
 cassette detection.

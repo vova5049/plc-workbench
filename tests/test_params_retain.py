@@ -282,3 +282,52 @@ def test_retain_ranges_lists_parameter_and_fixed_ranges(tmp_path, capsys):
     finally:
         sys.argv = argv
     assert json.loads(capsys.readouterr().out)['ranges'][0]['source'] == 'parameters'
+
+
+def _dump_dir(tmp_path, name, session):
+    report, raw, header = retain.dump(session)
+    d = tmp_path / name
+    d.mkdir()
+    (d / 'retain.json').write_text(json.dumps(report))
+    for kind, data in raw.items():
+        (d / f'{kind}.bin').write_bytes(data)
+    return d
+
+
+def test_restore_plan_writes_only_changed_bytes(tmp_path):
+    backup_dir = _dump_dir(tmp_path, 'backup', Memory(synthetic_header()))
+    now = Memory(synthetic_header())
+    struct.pack_into('<H', now.extended[0], 0x4000 + 2 * 210, 7)        # D210 changed
+    now.extended[0][0x8800 + 500 // 8] = 0b0000_1000                     # M500 off, M499 on (not retentive)
+    struct.pack_into('<H', now.extended[6], 2 * 300, 99)                # R300 changed
+    struct.pack_into('<I', now.memory, 0x0C00 + 4 * 55, 1)              # C255 changed
+    current_dir = _dump_dir(tmp_path, 'current', now)
+    backup, _ = retain.load_dir(backup_dir)
+    current, raw = retain.load_dir(current_dir)
+    result = retain.restore_plan(backup, current, raw)
+    by = {w['kind']: w for w in result['writes']}
+    assert set(by) == {'D', 'M', 'R', 'C32'} and result['changed_values'] == 4
+    assert by['D']['command'] == f'E10{0x4000 + 420:04X}02EFBE'
+    assert by['M']['command'] == f'E10{0x8800 + 62:04X}0118'  # M499 keeps current ON, M500 back ON
+    assert by['R']['command'] == f'E16{600:04X}020000' and by['R']['devices'] == ['R300']
+    assert by['C32']['command'] == f'1{0x0C00 + 220:04X}0470110100'
+    assert result['scope'] == 'plan-only'
+
+
+def test_restore_plan_refuses_other_latch_ranges(tmp_path):
+    backup_dir = _dump_dir(tmp_path, 'b', Memory(synthetic_header()))
+    current_dir = _dump_dir(tmp_path, 'c', Memory(synthetic_header({**DEFAULT_LATCH, 'D': {'start': 100, 'end': 399}})))
+    with pytest.raises(ValueError):
+        retain.restore_plan(retain.load_dir(backup_dir)[0], *retain.load_dir(current_dir))
+
+
+def test_restore_plan_splits_long_runs_on_word_boundaries(tmp_path):
+    backup_dir = _dump_dir(tmp_path, 'b', Memory(synthetic_header()))
+    now = Memory(synthetic_header())
+    for n in range(100):
+        struct.pack_into('<H', now.extended[6], 2 * n, n + 1)
+    current_dir = _dump_dir(tmp_path, 'c', now)
+    result = retain.restore_plan(retain.load_dir(backup_dir)[0], *retain.load_dir(current_dir))
+    rw = [w for w in result['writes'] if w['kind'] == 'R']
+    assert [len(w['data_hex']) // 2 for w in rw] == [64, 64, 64, 8]
+    assert all(w['address'] % 2 == 0 for w in rw) and sum(len(w['devices']) for w in rw) == 100
