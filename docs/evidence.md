@@ -171,3 +171,14 @@ protection-field read, GX asked for STOP, wrote the whole 92-byte header with `E
 current value, sent one further `EE`-prefixed command (ACK) and RUN. The meaning of `E67` and
 of the `EE` command is not established. The sample and its reversal are described in
 docs/parameters.md (*Second parameter sample*).
+
+## <a id="rtc_20261123"></a>Real-time clock set in RUN, 2026-11-23
+
+Passive GX *Set Clock* trace and `fx3u rtc-set` on the bench CPU: M8015 hold (`E7`/`E8`),
+D8013–D8019 in one `E10` write, M8019 off. +600 s and −600 s, drift 0 s, RUN, no error.
+See docs/rtc.md.
+
+## <a id="online_change_20261123"></a>Online program change attempt, 2026-11-23
+
+One 6-byte `E1` program patch in RUN was acknowledged and not applied; automatic rollback,
+program SHA unchanged. See docs/online-change.md.

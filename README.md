@@ -147,6 +147,9 @@ fx3u fleet-watch --config examples/fleet.example.json --out-dir logs/fleet   # s
 fx3u params      --port COM6 --wire-log logs/params.jsonl --out-dir backup/params   # read-only: latch ranges, capacity
 fx3u retain-ranges --port COM6 --wire-log logs/ranges.jsonl                       # read-only: which devices are retentive now
 fx3u retain-ranges --header backup/retain/header.bin                                # offline, same from a saved header
+fx3u rtc-read --port COM6 --wire-log logs/rtc.jsonl                                    # read-only: real-time clock (docs/rtc.md)
+fx3u rtc-set --port COM6 --wire-log logs/rtc-set.jsonl --pc-time --execute             # set the clock in RUN, no STOP
+fx3u online-change new.bin --expected-sha256 SHA --port COM6 --wire-log l.jsonl --out-dir o  # plan only; not qualified (docs/online-change.md)
 fx3u retain-dump --port COM6 --wire-log logs/retain.jsonl --out-dir backup/retain   # read-only: all latched values (D/M/S/C/R/T)
 fx3u retain-compare backup/retain-a/retain.json backup/retain-b/retain.json        # offline
 fx3u retain-restore-plan backup/retain-a backup/retain-b --out plan.json          # offline: writes that would restore a (plan only)

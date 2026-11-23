@@ -191,6 +191,26 @@ class Session:
             raise ValueError('Outside the qualified legacy counter write window')
         self.ack(frame(f'1{addr:04X}{len(data):02X}{bytes(data).hex().upper()}'))
 
+    # Real-time clock (bench GX trace 2026-11-23, docs/rtc.md). Special-device writes are
+    # limited to exactly these two operations: FORCE of M8015 and the D8013-D8019 block.
+    CLOCK_ADDRESS, CLOCK_BYTES, CLOCK_HOLD = 0x801A, 14, 8015
+
+    def force_special(self, number, on):
+        """FORCE ON/OFF of a special M bit (E7/E8, address 0x6000 + n - 8000, little endian).
+
+        Only M8015 (clock stop and preset) is allowed; STOP/RUN (M8037) use set_running.
+        """
+        if number != self.CLOCK_HOLD:
+            raise ValueError('Only M8015 may be forced')
+        address = (0x6000 + number - 8000).to_bytes(2, 'little').hex().upper()
+        self.ack(frame(('E7' if on else 'E8') + address))
+
+    def write_clock_registers(self, data):
+        """Write D8013-D8019 (seconds..day of week) in one E10 frame; nothing else."""
+        if len(data) != self.CLOCK_BYTES:
+            raise ValueError('Clock write needs exactly D8013-D8019')
+        self.ack(frame(f'E10{self.CLOCK_ADDRESS:04X}{len(data):02X}{bytes(data).hex().upper()}'))
+
     def read_header(self):
         """Read-only: the 92-byte program/parameter header at 0x18000."""
         return data_bytes(self.exchange(frame('E0180005C')), 92)
@@ -220,6 +240,23 @@ class Session:
         if offset not in range(0, self.region_size, BLOCK) or len(data) != min(BLOCK, self.region_size-offset):
             raise ValueError('Outside qualified program region')
         self.ack(frame(f'E1{BASE+offset:05X}{len(data):02X}{data.hex().upper()}'))
+
+    # Online program change (GX ProgramRandomRunWriteFX model): same-size patches of at most
+    # 5 words, written in RUN. docs/online-change.md.
+    PATCH_UNIT = 10
+
+    def _patch_range(self, offset, count):
+        if offset % 2 or not 1 <= count <= self.PATCH_UNIT or count % 2 \
+                or offset < 0 or offset + count > self.region_size:
+            raise ValueError('Outside qualified program patch range')
+
+    def read_program(self, offset, count):
+        self._patch_range(offset, count)
+        return data_bytes(self.exchange(frame(f'E0{BASE+offset:05X}{count:02X}')), count)
+
+    def write_program(self, offset, data):
+        self._patch_range(offset, len(data))
+        self.ack(frame(f'E1{BASE+offset:05X}{len(data):02X}{bytes(data).hex().upper()}'))
 
     def running(self):
         state = payload(self.exchange(frame('F50100060')))

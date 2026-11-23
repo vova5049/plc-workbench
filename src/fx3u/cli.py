@@ -95,8 +95,13 @@ def main():
     rc.add_argument('before', type=Path)
     rc.add_argument('after', type=Path)
     for name in ('status', 'diagnostics', 'watch', 'monitor', 'device-write', 'dump', 'compare', 'deploy',
-                 'params', 'retain-dump', 'retain-restore'):
-        helps = {'params': 'Read-only: read and decode CPU parameters (latch ranges, capacity, title)',
+                 'params', 'retain-dump', 'retain-restore', 'rtc-read', 'rtc-set', 'online-change'):
+        helps = {'online-change': 'Patch the program in RUN (same size, at most 5 words per patch, '
+                                  'one patch in executed code); plan only unless --execute',
+                 'rtc-read': 'Read-only: real-time clock D8013-D8019 with M8018/M8019',
+                 'rtc-set': 'Set the real-time clock in RUN (M8015 hold, D8013-D8019, release); '
+                            'plan only unless --execute',
+                 'params': 'Read-only: read and decode CPU parameters (latch ranges, capacity, title)',
                  'retain-dump': 'Read-only: back up latched D/M/S/C values from the parameter ranges',
                  'retain-restore': 'Restore latched values from a retain-dump directory; plan only '
                                    'unless --execute (STOP, write, verify, RUN)'}
@@ -111,6 +116,21 @@ def main():
             cmd.add_argument('--leave-stopped', action='store_true', help='Do not return to RUN after success')
         if name == 'params':
             cmd.add_argument('--out-dir', type=Path, help='Also save header.bin and params.json')
+        if name == 'online-change':
+            cmd.add_argument('image', type=Path, help='Candidate program image (shorter: padded with NOP)')
+            cmd.add_argument('--expected-sha256', required=True, help='SHA256 of the live program before the change')
+            cmd.add_argument('--out-dir', type=Path, required=True)
+            cmd.add_argument('--execute', action='store_true', help='Without this flag only read and plan')
+            cmd.add_argument('--allow-non-atomic', action='store_true',
+                             help='Allow more than one patch in executed code (GX behaviour)')
+            cmd.add_argument('--unqualified', action='store_true',
+                             help='Required with --execute: the bench CPU ignored E1 program writes in RUN')
+        if name == 'rtc-set':
+            when = cmd.add_mutually_exclusive_group(required=True)
+            when.add_argument('--pc-time', action='store_true', help='Local time of this computer when sent')
+            when.add_argument('--time', help='Local date and time, ISO format (2026-11-23T15:30:00)')
+            when.add_argument('--adjust', type=float, help='Seconds to add to the current PLC clock')
+            cmd.add_argument('--execute', action='store_true', help='Without this flag only show the frames')
         if name in ('compare', 'deploy'):
             cmd.add_argument('image', type=Path)
         if name in ('watch', 'monitor'):
@@ -383,6 +403,57 @@ def main():
                         time.sleep(max(.1, args.interval))
             elif args.command == 'diagnostics':
                 print(json.dumps(session.diagnostics()))
+            elif args.command == 'online-change':
+                from . import online
+                candidate = args.image.read_bytes()
+                try:
+                    if not args.execute:
+                        current = session.image()
+                        if digest(current) != args.expected_sha256:
+                            raise online.OnlineChangeRefused('Live program differs from --expected-sha256')
+                        change, _ = online.plan(current, candidate, allow_non_atomic=args.allow_non_atomic)
+                        print(json.dumps({'dry_run': True, **change}))
+                        return
+                    if not args.unqualified:
+                        raise online.OnlineChangeRefused(
+                            'Not qualified: the bench CPU ACKed E1 program writes in RUN but did not '
+                            'apply them (docs/online-change.md); add --unqualified to try anyway')
+                    report = online.execute(session, args.expected_sha256, candidate, args.out_dir,
+                                            allow_non_atomic=args.allow_non_atomic)
+                except online.OnlineChangeRefused as exc:
+                    print(json.dumps({'ok': False, 'refused': str(exc)}))
+                    raise SystemExit(2)
+                print(json.dumps({k: v for k, v in report.items() if k != 'plan'}))
+                if not report['ok']:
+                    raise SystemExit(2)
+            elif args.command in ('rtc-read', 'rtc-set'):
+                from . import rtc
+                try:
+                    if args.command == 'rtc-read':
+                        print(json.dumps(rtc.read_clock(session)))
+                        return
+                    import datetime as dt
+                    current = rtc.read_clock(session)
+                    read_at = time.monotonic()
+                    if args.pc_time:
+                        target = dt.datetime.now
+                    elif args.time:
+                        fixed = dt.datetime.fromisoformat(args.time)
+                        target = lambda: fixed
+                    else:
+                        base = dt.datetime.fromisoformat(current['datetime'])
+                        target = lambda: base + dt.timedelta(seconds=args.adjust + time.monotonic() - read_at)
+                    if not args.execute:
+                        print(json.dumps({'dry_run': True, 'current': current,
+                                          **rtc.plan_set(target(), current['year_digits'])}))
+                        return
+                    result = rtc.set_clock(session, target)
+                except rtc.ClockError as exc:
+                    print(json.dumps({'ok': False, 'error': str(exc)}))
+                    raise SystemExit(2)
+                print(json.dumps(result))
+                if not result['ok']:
+                    raise SystemExit(2)
             elif args.command == 'params':
                 from .params import decode_parameters
                 header = session.read_header()
