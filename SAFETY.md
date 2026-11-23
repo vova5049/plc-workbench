@@ -19,8 +19,10 @@ A PLC runs machines. This software can stop it and change its program. Read this
 2. **Only RAM is written.** On one qualified CPU with a good battery a deployed program survived
    a power cycle; other CPUs, a flat battery and memory cassettes are not tested. Keep a GX Works2
    project / independent backup of anything you care about. `dump` saves the program region only.
-   `params` and `retain-dump` read parameters and latched values; nothing restores parameters,
-   comments or device memory yet.
+   `params` and `retain-dump` read parameters and latched values. `retain-restore --execute`
+   writes latched values back in STOP (outputs follow STOP, see point 1); a restore overwrites
+   values the program may have changed since the backup, so use it only with the program and
+   process state in mind. Nothing restores parameters or comments.
 3. **Dry run is the default.** Without `--execute`, `deploy` never opens the port. With it, you
    must pass the SHA-256 of the image currently in the PLC (`dump`), so stale or foreign programs
    are not overwritten blindly. A backup of the live image is written before any change; an

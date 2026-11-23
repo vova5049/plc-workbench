@@ -164,6 +164,22 @@ class Session:
             raise ValueError('Outside the observed extended device area')
         return data_bytes(self.exchange(frame(f'E0{area}{addr:04X}{count:02X}')), count)
 
+    # Extended writes qualified on the bench CPU (docs/evidence.md#write_20261123).
+    # Only device images, never special devices (D8000+ at 0x8000, M8000+ at 0x8C00):
+    # C0-C199 0x0A00, T0-T511 0x1000, D0-D7999 0x4000, M0-M7679 0x8800, S0-S4095 0x8CE0, R.
+    WRITE_WINDOWS = {0: ((0x0A00, 0x0B90), (0x1000, 0x1400), (0x4000, 0x7E80),
+                         (0x8800, 0x8BC0), (0x8CE0, 0x8EE0)),
+                     6: ((0x0000, 0x10000),)}
+    WRITE_UNIT = 64
+
+    def write_device_area(self, addr, data, area):
+        """Extended device write (E1<area>) into device images only (WRITE_WINDOWS)."""
+        windows = self.WRITE_WINDOWS.get(area, ())
+        if not 1 <= len(data) <= self.WRITE_UNIT or not any(
+                lo <= addr and addr + len(data) <= hi for lo, hi in windows):
+            raise ValueError('Outside the qualified extended write area')
+        self.ack(frame(f'E1{area}{addr:04X}{len(data):02X}{bytes(data).hex().upper()}'))
+
     def read_header(self):
         """Read-only: the 92-byte program/parameter header at 0x18000."""
         return data_bytes(self.exchange(frame('E0180005C')), 92)

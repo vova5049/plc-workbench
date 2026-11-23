@@ -150,6 +150,7 @@ fx3u retain-ranges --header backup/retain/header.bin                            
 fx3u retain-dump --port COM6 --wire-log logs/retain.jsonl --out-dir backup/retain   # read-only: all latched values (D/M/S/C/R/T)
 fx3u retain-compare backup/retain-a/retain.json backup/retain-b/retain.json        # offline
 fx3u retain-restore-plan backup/retain-a backup/retain-b --out plan.json          # offline: writes that would restore a (plan only)
+fx3u retain-restore backup/retain-a --port COM6 --wire-log logs/restore.jsonl --out-dir backup/restore-1   # plan; add --execute to write in STOP
 ```
 
 Deploy is a **dry run** unless `--execute` is given, and it needs the SHA-256 of the image you

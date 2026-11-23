@@ -332,3 +332,93 @@ def test_restore_plan_splits_long_runs_on_word_boundaries(tmp_path):
     rw = [w for w in result['writes'] if w['kind'] == 'R']
     assert [len(w['data_hex']) // 2 for w in rw] == [64, 64, 64, 8]
     assert all(w['address'] % 2 == 0 for w in rw) and sum(len(w['devices']) for w in rw) == 100
+
+
+class WritableMemory(Memory):
+    """Memory with qualified extended writes, RUN/STOP state and fault injection."""
+    def __init__(self, header, fail_write_at=None, corrupt_readback=False):
+        super().__init__(header)
+        self.run, self.log, self.fail_write_at, self.corrupt = True, [], fail_write_at, corrupt_readback
+        self.writes = 0
+
+    def running(self):
+        return self.run
+
+    def set_running(self, run):
+        self.log.append('RUN' if run else 'STOP')
+        self.run = run
+
+    def write_device_area(self, addr, data, area):
+        assert not self.run, 'write in RUN'
+        self.writes += 1
+        if self.fail_write_at == self.writes:
+            raise ValueError('NAK/unexpected reply: 15')
+        self.log.append(('W', area, addr, bytes(data)))
+        self.extended[area][addr:addr + len(data)] = data
+
+    def read_device_area(self, addr, count, area=0):
+        data = super().read_device_area(addr, count, area)
+        if self.corrupt and self.log and self.log[-1][0] == 'W' and self.log[-1][2] == addr:
+            self.corrupt = False
+            return bytes([data[0] ^ 1]) + data[1:]
+        return data
+
+
+def _changed_cpu(**kw):
+    cpu = WritableMemory(synthetic_header(), **kw)
+    struct.pack_into('<H', cpu.extended[0], 0x4000 + 2 * 210, 7)
+    struct.pack_into('<H', cpu.extended[6], 2 * 300, 99)
+    return cpu
+
+
+def test_restore_executes_in_stop_and_returns_to_run(tmp_path):
+    backup, _ = retain.load_dir(_dump_dir(tmp_path, 'b', Memory(synthetic_header())))
+    cpu = _changed_cpu()
+    report = retain.restore(cpu, backup, tmp_path / 'r', execute=True)
+    assert report['ok'] and report['final_cpu_mode'] == 'RUN' and report['changed_values'] == 2
+    assert cpu.log[0] == 'STOP' and cpu.log[-1] == 'RUN' and sum(e[0] == 'W' for e in cpu.log[1:-1]) == 2
+    assert struct.unpack_from('<H', cpu.extended[0], 0x4000 + 420)[0] == 0xBEEF
+    assert (tmp_path / 'r' / 'after' / 'retain.json').exists()
+
+
+def test_restore_dry_run_writes_nothing(tmp_path):
+    backup, _ = retain.load_dir(_dump_dir(tmp_path, 'b', Memory(synthetic_header())))
+    cpu = _changed_cpu()
+    report = retain.restore(cpu, backup, tmp_path / 'r')
+    assert report['ok'] and not report['executed'] and cpu.log == [] and report['write_frames'] == 2
+    assert json.loads((tmp_path / 'r' / 'plan.json').read_text())['writes'][0]['before_hex']
+
+
+def test_restore_refuses_unqualified_frames_before_writing(tmp_path):
+    backup, _ = retain.load_dir(_dump_dir(tmp_path, 'b', Memory(synthetic_header())))
+    cpu = _changed_cpu()
+    struct.pack_into('<I', cpu.memory, 0x0C00 + 4 * 55, 1)   # C255 needs the legacy write
+    with pytest.raises(ValueError, match='not hardware-qualified'):
+        retain.restore(cpu, backup, tmp_path / 'r', execute=True)
+    assert cpu.log == []
+
+
+@pytest.mark.parametrize('fault', [{'fail_write_at': 2}, {'corrupt_readback': True}])
+def test_restore_failure_recovers_before_values_and_run(tmp_path, fault):
+    backup, _ = retain.load_dir(_dump_dir(tmp_path, 'b', Memory(synthetic_header())))
+    cpu = _changed_cpu(**fault)
+    before = {a: bytes(m) for a, m in cpu.extended.items()}
+    report = retain.restore(cpu, backup, tmp_path / 'r', execute=True)
+    assert not report['ok'] and report['recovery'] == 'before values restored'
+    assert report['final_cpu_mode'] == 'RUN' and cpu.log[0] == 'STOP' and cpu.log[-1] == 'RUN'
+    assert {a: bytes(m) for a, m in cpu.extended.items()} == before
+
+
+def test_write_device_area_refuses_outside_qualified_windows():
+    class NoIO(Session):
+        def __init__(self):
+            self.lock = threading.RLock()
+
+        def exchange(self, tx):
+            raise AssertionError('no I/O expected')
+    for addr, data, area in [(0x4000, b'', 0), (0x4000, bytes(65), 0), (0x84F3, b'12', 0),
+                             (0x8000, b'\x00\x00', 0), (0x8C00, b'\x00', 0), (0x7E7F, b'12', 0),
+                             (0x0080, b'\x00', 0),
+                             (0x8000, b'1', 5), (0, b'1', 1), (0xFFFF, b'12', 6)]:
+        with pytest.raises(ValueError):
+            NoIO().write_device_area(addr, data, area)

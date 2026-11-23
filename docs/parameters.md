@@ -97,7 +97,19 @@ refuses when the latch ranges or read spans differ. The write command mirrors th
 (below); the legacy frame for C200–C255 is not, and each planned write says which. Nothing
 is sent.
 
+## Restore
+
+`fx3u retain-restore BACKUP_DIR --port --wire-log --out-dir [--execute] [--leave-stopped]`
+reads the CPU (saved to `before/`), writes `plan.json` and stops there without
+`--execute`. It refuses a plan with any frame whose write command is not qualified
+(today: C200–C255). With `--execute` it sends STOP (when RUN), writes each frame and
+compares its read-back, reads every span again in STOP (`after/`) and requires every
+backup value, then returns to RUN. On failure it writes the before-bytes of every planned
+frame back, verifies them (`recovery/`) and returns to RUN. Writes go only to device
+images (C, T, D, M, S, R), never to special devices. Status: dry run checked on the bench
+CPU (no write frame sent); `--execute` is covered by host tests, not yet by a bench run.
+
 ## Not covered
 
-Parameter writes, executing a restore, comments, keyword protection and memory
+Parameter writes, restoring C200–C255, comments, keyword protection and memory
 cassette detection.

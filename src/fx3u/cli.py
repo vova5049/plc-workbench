@@ -95,14 +95,20 @@ def main():
     rc.add_argument('before', type=Path)
     rc.add_argument('after', type=Path)
     for name in ('status', 'diagnostics', 'watch', 'monitor', 'device-write', 'dump', 'compare', 'deploy',
-                 'params', 'retain-dump'):
+                 'params', 'retain-dump', 'retain-restore'):
         helps = {'params': 'Read-only: read and decode CPU parameters (latch ranges, capacity, title)',
-                 'retain-dump': 'Read-only: back up latched D/M/S/C values from the parameter ranges'}
+                 'retain-dump': 'Read-only: back up latched D/M/S/C values from the parameter ranges',
+                 'retain-restore': 'Restore latched values from a retain-dump directory; plan only '
+                                   'unless --execute (STOP, write, verify, RUN)'}
         cmd = sub.add_parser(name, help=helps.get(name))
         cmd.add_argument('--port', required=True)
         cmd.add_argument('--wire-log', type=Path, required=True, help='New JSONL file, exclusive creation')
-        if name in ('dump', 'deploy', 'retain-dump'):
+        if name in ('dump', 'deploy', 'retain-dump', 'retain-restore'):
             cmd.add_argument('--out-dir', type=Path, required=True)
+        if name == 'retain-restore':
+            cmd.add_argument('backup', type=Path, help='retain-dump output directory to restore')
+            cmd.add_argument('--execute', action='store_true', help='Write (CPU goes to STOP during the write)')
+            cmd.add_argument('--leave-stopped', action='store_true', help='Do not return to RUN after success')
         if name == 'params':
             cmd.add_argument('--out-dir', type=Path, help='Also save header.bin and params.json')
         if name in ('compare', 'deploy'):
@@ -408,6 +414,19 @@ def main():
                                                     for u in report['not_supported']],
                                   'warnings': report['parameters']['warnings'],
                                   'run': report['run']}))
+            elif args.command == 'retain-restore':
+                from . import retain
+                try:
+                    backup, _ = retain.load_dir(args.backup)
+                    report = retain.restore(session, backup, args.out_dir, execute=args.execute,
+                                            leave_stopped=args.leave_stopped)
+                except ValueError as exc:
+                    print(json.dumps({'ok': False, 'executed': False, 'error': str(exc)}))
+                    raise SystemExit(2)
+                (args.out_dir/'restore.json').write_text(json.dumps(report, indent=2)+'\n', encoding='utf-8')
+                print(json.dumps(report))
+                if not report['ok']:
+                    raise SystemExit(2)
             elif args.command == 'monitor':
                 from .devices import monitor
                 for i in range(args.count):
