@@ -139,7 +139,7 @@ Close GX Works2 first: one program per COM port.
 
 ```bash
 fx3u status      --port COM6 --wire-log logs/status.jsonl          # read-only
-fx3u diagnostics --port COM6 --wire-log logs/diag.jsonl            # read-only
+fx3u diagnostics --port COM6 --wire-log logs/diag.jsonl            # read-only; `errors` names non-zero D8060-D8069
 fx3u watch       --port COM6 --wire-log logs/watch.jsonl --count 10
 fx3u dump        --port COM6 --wire-log logs/dump.jsonl --out-dir backup/2026-11-07
 fx3u compare     --port COM6 --wire-log logs/cmp.jsonl backup/2026-11-07/program.bin

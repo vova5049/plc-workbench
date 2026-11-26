@@ -54,6 +54,48 @@ def data_bytes(rx, count):
     return result
 
 
+# Error registers D8060-D8069 (FX programming manual, "Error detection devices").
+# Codes are grouped by their first two digits; meanings of single codes: error code
+# tables of the FX3U programming manual.
+ERROR_REGISTERS = {
+    'D8060': 'I/O configuration error: first I/O number of the missing unit',
+    'D8061': 'PLC hardware error code (61xx)',
+    'D8062': 'Programming-port communication error code (62xx)',
+    'D8063': 'Serial communication / parallel link error code, ch1 (63xx)',
+    'D8064': 'Parameter error code (64xx)',
+    'D8065': 'Syntax error code (65xx)',
+    'D8066': 'Program (circuit) error code (66xx)',
+    'D8067': 'Operation error code (67xx)',
+    'D8068': 'Step number of the latched operation error',
+    'D8069': 'Step number of the M8065-M8067 error',
+}
+CODE_GROUPS = {61: 'hardware', 62: 'programming port', 63: 'serial communication',
+               64: 'parameter', 65: 'syntax', 66: 'program circuit', 67: 'operation'}
+CODE_REGISTERS = ('D8061', 'D8062', 'D8063', 'D8064', 'D8065', 'D8066', 'D8067')
+
+
+def _io_number(value):
+    """D8060 holds e.g. 1020 for X20: first digit 1 = X, 0 = Y, then the octal number."""
+    text = f'{value:04d}'
+    return {'1': 'X', '0': 'Y'}.get(text[0], '?') + text[1:].lstrip('0').rjust(1, '0')
+
+
+def describe_errors(registers):
+    """Readable view of the non-zero error registers in ``registers`` (D8060-D8069)."""
+    out = {}
+    for name, meaning in ERROR_REGISTERS.items():
+        value = registers.get(name, 0)
+        if not value:
+            continue
+        item = {'value': value, 'meaning': meaning}
+        if name in CODE_REGISTERS:
+            item['group'] = CODE_GROUPS.get(value // 100, 'unknown')
+        elif name == 'D8060':
+            item['device'] = _io_number(value)
+        out[name] = item
+    return out
+
+
 class NakError(ValueError):
     """The CPU answered NAK (0x15). Other unexpected bytes raise plain ValueError."""
 
@@ -319,6 +361,7 @@ class Session:
                     'lowest_error_relay': registers['D8004'] or None,
                     'scan_ms': {key: registers[dev]/10 for key, dev in
                                 [('current', 'D8010'), ('minimum', 'D8011'), ('maximum', 'D8012')]},
+                    'errors': describe_errors(registers),
                     'run': self.running()}
 
     def snapshot(self):

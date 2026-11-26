@@ -15,7 +15,7 @@ fx3u backup --port COM6 --wire-log logs/backup.jsonl --out-dir backup/2026-11-26
 | `program.bin`, `program.il` | Program window: the full 32,000 bytes when the header is the qualified layout, otherwise the default region (`dump`) |
 | `retain/` | Latched device values in the `retain-dump` layout; `retain-restore` and `retain-compare` accept this directory |
 | `clock.json` | Real-time clock (`rtc-read`) |
-| `diagnostics.json` | D8000-D8017 and D8060-D8069 (`diagnostics`) |
+| `diagnostics.json` | D8000-D8017 and D8060-D8069 (`diagnostics`); `errors` names each non-zero error register and its code group |
 | `backup.json` | Report: SHA-256 of each file, errors, RUN state before and after |
 
 ## Report

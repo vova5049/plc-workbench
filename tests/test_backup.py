@@ -124,3 +124,15 @@ def test_report_written_when_interrupted(tmp_path, qualified):
     saved = json.loads((tmp_path / 'b' / 'backup.json').read_text())
     assert 'aborted' in saved['errors'] and not saved['ok']
     assert (tmp_path / 'b' / 'program.bin').exists()
+
+
+def test_error_registers_described():
+    from fx3u.client import describe_errors
+    registers = {f'D{n}': 0 for n in range(8060, 8070)}
+    assert describe_errors(registers) == {}
+    registers.update(D8060=1020, D8064=6403, D8067=6706, D8068=123)
+    out = describe_errors(registers)
+    assert out['D8060']['device'] == 'X20'
+    assert out['D8064']['group'] == 'parameter' and out['D8067']['group'] == 'operation'
+    assert out['D8068'] == {'value': 123, 'meaning': 'Step number of the latched operation error'}
+    assert set(out) == {'D8060', 'D8064', 'D8067', 'D8068'}
