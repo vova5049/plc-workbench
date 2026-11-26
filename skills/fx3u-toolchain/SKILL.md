@@ -90,6 +90,8 @@ mixed-case strings and escaped quotes need separate qualification.
    `retain-dump` before any parameter change (STOP->RUN clears values outside the new
    latch ranges). `retain-restore` writes latched values back in a short STOP.
    `rtc-read` / `rtc-set` read and set the real-time clock in RUN (docs/rtc.md).
+   `backup` does all reads in one pass into one directory (docs/backup.md); its
+   `retain/` sub-directory is a `retain-dump` directory.
    `online-change` changes the program in RUN with one FC block replace of at most
    64 bytes, no STOP (docs/online-change.md); larger changes need `deploy`.
    `--full-region` requires the qualified header

@@ -151,6 +151,7 @@ fx3u rtc-read --port COM6 --wire-log logs/rtc.jsonl                             
 fx3u rtc-set --port COM6 --wire-log logs/rtc-set.jsonl --pc-time --execute             # set the clock in RUN, no STOP
 fx3u online-change new.bin --expected-sha256 SHA --port COM6 --wire-log l.jsonl --out-dir o  # change in RUN with FC (docs/online-change.md)
 fx3u retain-dump --port COM6 --wire-log logs/retain.jsonl --out-dir backup/retain   # read-only: all latched values (D/M/S/C/R/T)
+fx3u backup --port COM6 --wire-log logs/backup.jsonl --out-dir backup/full          # read-only: program + header + latched + clock (docs/backup.md)
 fx3u retain-compare backup/retain-a/retain.json backup/retain-b/retain.json        # offline
 fx3u retain-restore-plan backup/retain-a backup/retain-b --out plan.json          # offline: writes that would restore a (plan only)
 fx3u retain-restore backup/retain-a --port COM6 --wire-log logs/restore.jsonl --out-dir backup/restore-1   # plan; add --execute to write in STOP

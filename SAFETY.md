@@ -19,7 +19,8 @@ A PLC runs machines. This software can stop it and change its program. Read this
 2. **Only RAM is written.** On one qualified CPU with a good battery a deployed program survived
    a power cycle; other CPUs, a flat battery and memory cassettes are not tested. Keep a GX Works2
    project / independent backup of anything you care about. `dump` saves the program region only.
-   `params` and `retain-dump` read parameters and latched values. `retain-restore --execute`
+   `params` and `retain-dump` read parameters and latched values; `backup` reads the program,
+   the parameter header, latched values and the clock in one pass (docs/backup.md). `retain-restore --execute`
    writes latched values back in STOP (outputs follow STOP, see point 1); a restore overwrites
    values the program may have changed since the backup, so use it only with the program and
    process state in mind. Nothing restores parameters or comments.

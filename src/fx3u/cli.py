@@ -95,7 +95,8 @@ def main():
     rc.add_argument('before', type=Path)
     rc.add_argument('after', type=Path)
     for name in ('status', 'diagnostics', 'watch', 'monitor', 'device-write', 'dump', 'compare', 'deploy',
-                 'params', 'retain-dump', 'retain-restore', 'rtc-read', 'rtc-set', 'online-change'):
+                 'params', 'retain-dump', 'retain-restore', 'rtc-read', 'rtc-set', 'online-change',
+                 'backup'):
         helps = {'online-change': 'Change the program in RUN with one FC block replace (GX online '
                                   'program change); plan only unless --execute',
                  'rtc-read': 'Read-only: real-time clock D8013-D8019 with M8018/M8019',
@@ -103,12 +104,14 @@ def main():
                             'plan only unless --execute',
                  'params': 'Read-only: read and decode CPU parameters (latch ranges, capacity, title)',
                  'retain-dump': 'Read-only: back up latched D/M/S/C values from the parameter ranges',
+                 'backup': 'Read-only: program, parameter header, latched values, clock and '
+                           'diagnostics into one new directory',
                  'retain-restore': 'Restore latched values from a retain-dump directory; plan only '
                                    'unless --execute (STOP, write, verify, RUN)'}
         cmd = sub.add_parser(name, help=helps.get(name))
         cmd.add_argument('--port', required=True)
         cmd.add_argument('--wire-log', type=Path, required=True, help='New JSONL file, exclusive creation')
-        if name in ('dump', 'deploy', 'retain-dump', 'retain-restore'):
+        if name in ('dump', 'deploy', 'retain-dump', 'retain-restore', 'backup'):
             cmd.add_argument('--out-dir', type=Path, required=True)
         if name == 'retain-restore':
             cmd.add_argument('backup', type=Path, help='retain-dump output directory to restore')
@@ -156,6 +159,8 @@ def main():
         except rtc.ClockError as exc:
             print(json.dumps({'ok': False, 'error': str(exc)}))
             raise SystemExit(2)
+    if args.command == 'backup' and args.out_dir.exists():   # before any port is opened
+        p.error(f'{args.out_dir} exists; backup needs a new directory')
     if args.command in ('watch','monitor'):
         import math
         if not 1 <= args.count <= 10000 or not math.isfinite(args.interval) or args.interval < 0:
@@ -490,6 +495,16 @@ def main():
                                                     for u in report['not_supported']],
                                   'warnings': report['parameters']['warnings'],
                                   'run': report['run']}))
+            elif args.command == 'backup':
+                from .backup import backup
+                report = backup(session, args.out_dir)
+                print(json.dumps({k: report[k] for k in ('ok', 'errors', 'header_unchanged',
+                                                         'run_before', 'run_after')}
+                                 | {'program': report.get('program'),
+                                    'retain_values': report.get('retain_values'),
+                                    'out_dir': str(args.out_dir)}))
+                if not report['ok']:
+                    raise SystemExit(2)
             elif args.command == 'retain-restore':
                 from . import retain
                 try:
