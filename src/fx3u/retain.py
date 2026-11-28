@@ -6,6 +6,7 @@ ranges (FIXED). Every span is read with addresses qualified on the bench CPU.
 import json
 import time
 
+from .client import Session
 from .params import decode_parameters
 
 # Parameter latch ranges. kind: read area ('legacy' map or extended area 0), base
@@ -126,7 +127,6 @@ WRITE_UNIT = 64  # bytes per planned write frame
 # Write commands qualified on the bench CPU 2026-11-23 (docs/evidence.md#write_20261123):
 # E10 (area 0: D7000 word, M7000-M7007 and S2000-S2007 bytes), E16 (R100) and the legacy
 # '1' frame for 32-bit counters (C230), each with read-back, GX monitor check and reset.
-QUALIFIED_WRITE_AREAS = {0, 6, 'legacy'}
 
 
 def _encode(span, raw, values):
@@ -137,6 +137,8 @@ def _encode(span, raw, values):
     offset = start - start % 8
     for n in range(start, end + 1):
         value = values[f'{device}{n}']
+        if type(value) is not int or not 0 <= value < (1 << (size * 8 or 1)):
+            raise ValueError(f'Invalid retained value for {device}{n}')
         if size:
             data[(n - start) * size:(n - start + 1) * size] = value.to_bytes(size, 'little')
         else:
@@ -188,7 +190,7 @@ def restore_plan(backup, current, current_raw):
                            'address': span['address'] + i, 'data_hex': data.hex(),
                            'devices': changed,
                            'command': _frame_text(span['area'], span['address'] + i, data),
-                           'write_qualified': span['area'] in QUALIFIED_WRITE_AREAS})
+                           'write_qualified': span['kind'].split('_')[0] in Session.QUALIFIED_WRITE_FAMILIES})
     return {'writes': writes, 'changed_values': sum(len(w['devices']) for w in writes),
             'write_frames': len(writes),
             'unqualified_frames': sum(not w['write_qualified'] for w in writes),
@@ -222,10 +224,17 @@ def load_dir(path):
     from pathlib import Path
     path = Path(path)
     report = load(path / 'retain.json')
-    raw = {s['kind']: (path / f"{s['kind']}.bin").read_bytes() for s in report['spans']}
-    for s in report['spans']:
-        if len(raw[s['kind']]) != s['bytes']:
-            raise ValueError(f"{s['kind']}.bin has {len(raw[s['kind']])} bytes, expected {s['bytes']}")
+    if report['spans'] != plan(report['parameters'])[0]:
+        raise ValueError('Retain spans differ from parameter ranges')
+    raw, decoded = {}, {}
+    for span in report['spans']:
+        kind = span['kind']
+        data = raw[kind] = (path / f'{kind}.bin').read_bytes()
+        if len(data) != span['bytes']:
+            raise ValueError(f"{kind}.bin has {len(data)} bytes, expected {span['bytes']}")
+        decoded.update(_decode(span, data))
+    if decoded != report['values'] or any(type(v) is not int for v in report['values'].values()):
+        raise ValueError('Retained binary data and JSON values differ')
     return report, raw
 
 
@@ -237,7 +246,7 @@ def _save(directory, report, raw):
         (directory / f'{kind}.bin').write_bytes(data)
 
 
-def _write_frames(session, writes, data_key, done=None):
+def _write_frames(session, writes, data_key, done=None, *, allow_unqualified=False):
     for w in writes:
         data = bytes.fromhex(w[data_key])
         if done is not None:
@@ -246,7 +255,8 @@ def _write_frames(session, writes, data_key, done=None):
             session.write_legacy_counter32(w['address'], data)
             back = session.read(w['address'], len(data))
         else:
-            session.write_device_area(w['address'], data, w['area'])
+            options = {'allow_unqualified': True} if allow_unqualified and not w['write_qualified'] else {}
+            session.write_device_area(w['address'], data, w['area'], **options)
             back = session.read_device_area(w['address'], len(data), w['area'])
         if back != data:
             raise ValueError(f"Read-back differs at area {w['area']} 0x{w['address']:04X}")
@@ -256,22 +266,11 @@ class _Unchanged(ValueError):
     """Values moved between planning and STOP; nothing was written."""
 
 
-def restore(session, backup, out_dir, *, execute=False, leave_stopped=False):
-    """Restore latched values from a retain-dump ``backup`` report.
-
-    Reads every span in the current mode (saved to out_dir/before) and plans changed
-    elements only; refuses any frame whose write command is not hardware-qualified.
-    Without ``execute`` it stops there. With ``execute``: STOP (when RUN); re-read each
-    planned frame and abort without writing if it no longer holds the planned
-    before-bytes; write each frame and compare its read-back; RUN when the CPU was RUN
-    (unless ``leave_stopped``). STOP therefore lasts only for the planned frames.
-    Values outside the frames are not written: they equalled the backup at planning.
-    On a failure after the first write and before the last one, the before-bytes of the
-    written frames are written back with read-back, then RUN; a failure of the return to
-    RUN alone does not undo verified writes. No write is retried. After a successful
-    write a full read compares every value with the backup (values the program changed
-    between planning and STOP show up as residual differences and make ok False).
-    """
+def restore(session, backup, out_dir, *, execute=False, leave_stopped=False, verification='strict',
+            allow_unqualified=False):
+    """Restore changed frames in STOP. Strict mode verifies all values before RUN."""
+    if verification not in ('strict', 'fast'):
+        raise ValueError('Unknown verification mode')
     from pathlib import Path
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=False)
@@ -287,22 +286,33 @@ def restore(session, backup, out_dir, *, execute=False, leave_stopped=False):
         report = {'ok': False, 'executed': False, 'write_frames': len(result['writes']),
                   'changed_values': result['changed_values'],
                   'initial_run': current['run'], 'leave_stopped': leave_stopped,
-                  'verification': 'per-frame read-back in STOP'}
-        if result['unqualified_frames']:
+                  'verification_mode': verification, 'verified_before_run': False,
+                  'verification': ('full comparison in STOP' if verification == 'strict'
+                                   else 'not fully verified before RUN')}
+        report['allow_unqualified'] = allow_unqualified
+        report['unqualified_frames'] = result['unqualified_frames']
+        if result['unqualified_frames'] and not allow_unqualified:
             raise ValueError(f"{result['unqualified_frames']} planned frame(s) use a write command "
                              'that is not hardware-qualified; nothing was written')
         if not execute or not result['writes']:
-            report.update(ok=True, final_cpu_mode='RUN' if current['run'] else 'STOP')
+            matched = True if result['writes'] else _record_comparison(report, backup, current)
+            report.update(ok=matched, final_cpu_mode='RUN' if current['run'] else 'STOP')
             return report
         was_running = current['run']
         report['executed'] = True
         written, writes_done = [], False
+        stopped = None
         started = time.monotonic()
         try:
             if was_running:
                 session.set_running(False)
             if session.running():
                 raise _Unchanged('STOP verification failed before any write')
+            if verification == 'strict':
+                stopped, stopped_raw, _ = dump(session)
+                _save(out_dir / 'stopped', stopped, stopped_raw)
+                if stopped['run'] or stopped['spans'] != current['spans']:
+                    raise _Unchanged('STOP snapshot differs in mode or latch ranges')
             for w in result['writes']:
                 size = len(w['before_hex']) // 2
                 now = (session.read(w['address'], size) if w['area'] == 'legacy'
@@ -310,8 +320,18 @@ def restore(session, backup, out_dir, *, execute=False, leave_stopped=False):
                 if now.hex() != w['before_hex']:
                     raise _Unchanged(f"Values at area {w['area']} 0x{w['address']:04X} changed "
                                      'after planning; nothing was written')
-            _write_frames(session, result['writes'], 'data_hex', written)
+            _write_frames(session, result['writes'], 'data_hex', written, allow_unqualified=allow_unqualified)
             writes_done = True
+            if verification == 'strict':
+                after, after_raw, _ = dump(session)
+                _save(out_dir / 'after', after, after_raw)
+                matched = _record_comparison(report, backup, after)
+                report['verified_before_run'] = matched and not after['run']
+                if not report['verified_before_run']:
+                    report.update(error='Full verification in STOP failed',
+                                  final_cpu_mode='RUN' if after['run'] else 'STOP',
+                                  stop_seconds=round(time.monotonic() - started, 3))
+                    return report
             if was_running and not leave_stopped:
                 session.set_running(True)
             report['stop_seconds'] = round(time.monotonic() - started, 3)
@@ -320,16 +340,26 @@ def restore(session, backup, out_dir, *, execute=False, leave_stopped=False):
             report['error'] = str(exc)
             report['written_frames'] = len(written)
             try:
+                if getattr(session, 'sync_uncertain', False):
+                    session.resynchronize()
                 if writes_done:
-                    report['recovery'] = 'not needed: all frames written and verified; mode change failed'
+                    report['recovery'] = 'not needed: written frames retained'
+                    if verification == 'strict' and not report['verified_before_run']:
+                        report['final_check_error'] = str(exc)
                 elif written:
                     if session.running():
                         session.set_running(False)
-                    _write_frames(session, written, 'before_hex')
+                    _write_frames(session, written, 'before_hex', allow_unqualified=allow_unqualified)
                     report['recovery'] = 'before bytes of written frames restored'
                 else:
                     report['recovery'] = 'not needed: nothing was written'
-                if was_running and not leave_stopped and not session.running():
+                if not writes_done and was_running and not leave_stopped and not session.running():
+                    if verification == 'strict':
+                        if stopped is None or stopped['run']:
+                            raise ValueError('No confirmed STOP snapshot for recovery')
+                        recovered = dump(session)[0]
+                        if recovered['run'] or not compare(stopped, recovered)['match']:
+                            raise ValueError('Full recovery verification in STOP failed')
                     session.set_running(True)
             except BaseException as recovery_exc:
                 report['recovery'] = f'failed: {recovery_exc}'
@@ -340,17 +370,22 @@ def restore(session, backup, out_dir, *, execute=False, leave_stopped=False):
             report['stop_seconds'] = round(time.monotonic() - started, 3)
             if not writes_done:
                 return report
-        # Values outside the frames were equal at planning, but the program may have changed
-        # them before STOP. A full read after the restore shows what still differs.
-        try:
-            after, after_raw, _ = dump(session)
-            _save(out_dir / 'after', after, after_raw)
-            residual = compare(backup, after)['changed']
-            report['residual_differences'] = len(residual)
-            if residual:
+        if verification == 'fast':
+            try:
+                after, after_raw, _ = dump(session)
+                _save(out_dir / 'after', after, after_raw)
+                if not _record_comparison(report, backup, after):
+                    report['ok'] = False
+            except Exception as exc:
                 report['ok'] = False
-                report['residual_sample'] = dict(list(residual.items())[:20])
-        except BaseException as exc:
-            report['ok'] = False
-            report['final_check_error'] = str(exc)
+                report['final_check_error'] = str(exc)
         return report
+
+
+def _record_comparison(report, backup, after):
+    comparison = compare(backup, after)
+    report['comparison'] = comparison
+    report['residual_differences'] = len(comparison['changed'])
+    if comparison['changed']:
+        report['residual_sample'] = dict(list(comparison['changed'].items())[:20])
+    return comparison['match']

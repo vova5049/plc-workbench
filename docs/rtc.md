@@ -20,8 +20,9 @@ Sequence (passive trace of GX Works2 *Online → Set Clock* on the bench CPU 3.1
 6. M8019 must be OFF.
 
 Special bits are read from the M8000+ image (area 0, `0x8C00`). The client allows only
-these special writes: FORCE of M8015 and the D8013–D8019 block. M8015 is released also
-when the register write fails.
+these special writes: FORCE of M8015 and the D8013–D8019 block. The client attempts release even when the first FORCE loses its ACK.
+The release result records read-back of M8015 or an unknown state.
+Successful verification also requires the weekday to match the read-back date.
 
 Evidence (bench, 2026-11-23): `rtc-set --adjust 600` moved the clock 23:08:49 → 23:18:49,
 drift 0 s, M8019 OFF; `--adjust -600` restored the original offset. CPU stayed in RUN,

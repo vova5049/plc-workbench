@@ -173,6 +173,8 @@ def edit(session, label, value, expected, out_dir):
             report["error"] = f"{type(exc).__name__}: {exc}"
             if touched:
                 try:
+                    if getattr(session, 'sync_uncertain', False):
+                        session.resynchronize()
                     session.ack(edit_request(label, int(original))[1])
                     restored = session.read(dev.address, dev.size)
                     (root / "recovery.bin").write_bytes(restored)

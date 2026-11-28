@@ -1,5 +1,7 @@
 # Full read-only backup (`backup`)
 
+Reads in RUN span multiple scans and do not form an atomic snapshot.
+
 One command reads everything this tool can read from the CPU into one new directory.
 Nothing is written to the CPU and the RUN/STOP state is not changed.
 

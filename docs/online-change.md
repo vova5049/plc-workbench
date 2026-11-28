@@ -17,11 +17,19 @@ The tool sends one `FC` frame: from the first instruction that differs to the la
 When the change touches END it starts one instruction earlier and keeps END inside the
 block, as GX does (the bench frame was byte-identical to GX's). Block limit: 64 bytes
 (larger changes: `deploy`). Before the frame: live SHA equals `--expected-sha256`, END
-address and old bytes as planned. After it: M8105 OFF, new END address, full program
-read-back equal to the candidate; otherwise the reverse `FC` frame is sent.
-`report.json` is always written. `rolled_back` is true only when the reverse frame was
-applied; a failed rollback or report read is listed in `read_errors`, and fields that
-could not be read are `null`.
+address and old bytes as planned. Execution requires RUN and a diagnostic baseline.
+After the frame, the tool checks M8105, END and the full candidate image. It also
+requires RUN and checks for new diagnostic errors against the baseline.
+If program verification fails, recovery checks RUN, the changed block and END
+before attempting the reverse frame. The report distinguishes the rollback attempt,
+its ACK, and verification of the complete original image and original END.
+Only verified rollback sets `rolled_back`.
+
+Once execution creates the output directory, it writes `report.json` on preflight
+refusal, failure, interruption and success. The `status` values are `refused`,
+`write failed`, `cpu check failed` (program written and verified, but the CPU is not RUN
+or shows a new error; no rollback), `uncertain` and `ok`. Read failures are recorded in
+`read_errors`.
 
 A plain extended write `E1` into the program area in RUN is acknowledged but not applied;
 the CPU needs `FC`.

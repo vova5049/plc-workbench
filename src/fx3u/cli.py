@@ -37,6 +37,39 @@ def _full_region_verification(session, data):
     return info
 
 
+def _online_change(args):
+    from contextlib import closing
+    from . import online
+
+    try:
+        with online.change_report(args.out_dir) as report:
+            candidate = args.image.read_bytes()
+            args.wire_log.parent.mkdir(parents=True, exist_ok=True)
+            with args.wire_log.open('x', encoding='utf-8', buffering=1) as log:
+                with closing(Session.open(args.port, log)) as session:
+                    if args.execute:
+                        online.execute_with_report(session, args.expected_sha256, candidate,
+                                                   args.out_dir, report)
+                    else:
+                        current = session.image()
+                        if digest(current) != args.expected_sha256:
+                            raise online.OnlineChangeRefused('Live program differs from --expected-sha256')
+                        change, _ = online.plan(current, candidate)
+                        report.update(ok=True, status='ok', dry_run=True, plan=change)
+    except online.OnlineChangeRefused as exc:
+        print(json.dumps({'ok': False, 'status': 'refused', 'refused': str(exc)}))
+        raise SystemExit(2)
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(json.dumps({'ok': False, 'error': str(exc)}))
+        raise SystemExit(2)
+    if report.get('dry_run'):
+        print(json.dumps({'dry_run': True, **report['plan']}))
+    else:
+        print(json.dumps({k: v for k, v in report.items() if k != 'plan'}))
+    if not report['ok']:
+        raise SystemExit(2)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest='command', required=True)
@@ -114,6 +147,10 @@ def main():
         if name in ('dump', 'deploy', 'retain-dump', 'retain-restore', 'backup'):
             cmd.add_argument('--out-dir', type=Path, required=True)
         if name == 'retain-restore':
+            cmd.add_argument('--allow-unqualified', action='store_true',
+                             help='Permit planned writes to device families without bench write evidence')
+            cmd.add_argument('--verification', choices=('strict', 'fast'), default='strict',
+                             help='Compare all values in STOP (strict) or after the mode transition (fast)')
             cmd.add_argument('backup', type=Path, help='retain-dump output directory to restore')
             cmd.add_argument('--execute', action='store_true', help='Write (CPU goes to STOP during the write)')
             cmd.add_argument('--leave-stopped', action='store_true', help='Do not return to RUN after success')
@@ -391,6 +428,8 @@ def main():
         print(f'Full-image verification in STOP: response data alone needs at least '
               f'{minimum:.2f} s at 9600 baud 7E1. This excludes writes, requests and '
               'delays; actual STOP duration is not hardware-qualified.', file=stderr, flush=True)
+    if args.command == 'online-change':
+        return _online_change(args)
     args.wire_log.parent.mkdir(parents=True, exist_ok=True)
     with args.wire_log.open('x', encoding='utf-8', buffering=1) as log:
         if args.command == 'deploy':
@@ -411,24 +450,6 @@ def main():
                         time.sleep(max(.1, args.interval))
             elif args.command == 'diagnostics':
                 print(json.dumps(session.diagnostics()))
-            elif args.command == 'online-change':
-                from . import online
-                candidate = args.image.read_bytes()
-                try:
-                    if not args.execute:
-                        current = session.image()
-                        if digest(current) != args.expected_sha256:
-                            raise online.OnlineChangeRefused('Live program differs from --expected-sha256')
-                        change, _ = online.plan(current, candidate)
-                        print(json.dumps({'dry_run': True, **change}))
-                        return
-                    report = online.execute(session, args.expected_sha256, candidate, args.out_dir)
-                except online.OnlineChangeRefused as exc:
-                    print(json.dumps({'ok': False, 'refused': str(exc)}))
-                    raise SystemExit(2)
-                print(json.dumps({k: v for k, v in report.items() if k != 'plan'}))
-                if not report['ok']:
-                    raise SystemExit(2)
             elif args.command in ('rtc-read', 'rtc-set'):
                 from . import rtc
                 try:
@@ -451,8 +472,8 @@ def main():
                                           **rtc.plan_set(target(), current['year_digits'])}))
                         return
                     result = rtc.set_clock(session, target)
-                except rtc.ClockError as exc:
-                    print(json.dumps({'ok': False, 'error': str(exc)}))
+                except (OSError, ValueError) as exc:
+                    print(json.dumps({'ok': False, 'error': str(exc), 'release': getattr(exc, 'release', None)}))
                     raise SystemExit(2)
                 print(json.dumps(result))
                 if not result['ok']:
@@ -466,7 +487,8 @@ def main():
                 try:
                     info = decode_parameters(header)
                 except ValueError as exc:
-                    print(json.dumps({'decoded': False, 'error': str(exc), 'header_hex': header.hex()}))
+                    masked = header[:8].hex() + '*' * 16 + header[16:].hex()
+                    print(json.dumps({'decoded': False, 'error': str(exc), 'header_hex': masked}))
                     raise SystemExit(2)
                 if args.out_dir:
                     (args.out_dir/'params.json').write_text(json.dumps(info, indent=2)+'\n', encoding='utf-8')
@@ -510,7 +532,8 @@ def main():
                 try:
                     backup, _ = retain.load_dir(args.backup)
                     report = retain.restore(session, backup, args.out_dir, execute=args.execute,
-                                            leave_stopped=args.leave_stopped)
+                                            leave_stopped=args.leave_stopped, verification=args.verification,
+                                            allow_unqualified=args.allow_unqualified)
                 except ValueError as exc:
                     print(json.dumps({'ok': False, 'executed': False, 'error': str(exc)}))
                     raise SystemExit(2)

@@ -138,3 +138,89 @@ def test_frame_uses_client_base():
     from fx3u import client
     change, _ = online.plan(image(BASE_IL), image(PLUS_IL))
     assert change['frame'].startswith(f"FC{client.BASE + change['offset']:05X}")
+
+
+def test_reverse_ack_requires_verified_image_and_end(tmp_path):
+    base = image(BASE_IL)
+    cpu = Cpu(base)
+    def damaged_image():
+        data = bytes(cpu.memory)
+        return data[:-1] + bytes(1) if cpu.fc_count else data
+    cpu.image = damaged_image
+    report = online.execute(cpu, online.digest(base), image(PLUS_IL), tmp_path / 'a')
+    assert report['rollback_attempted'] and report['rollback_acknowledged']
+    assert not report['rollback_verified'] and not report['rolled_back']
+
+
+def test_interrupt_after_fc_recovers_and_reraises(tmp_path):
+    import json
+    base = image(BASE_IL)
+    cpu = Cpu(base)
+    def interrupted(number):
+        if cpu.fc_count == 1:
+            raise KeyboardInterrupt
+        return False
+    cpu.status_bit = interrupted
+    with pytest.raises(KeyboardInterrupt):
+        online.execute(cpu, online.digest(base), image(PLUS_IL), tmp_path / 'a')
+    assert json.loads((tmp_path / 'a/report.json').read_text())['rollback_verified']
+    assert cpu.image() == base
+
+
+def test_stopped_cpu_refused_before_fc(tmp_path):
+    cpu = Cpu(image(BASE_IL))
+    cpu.running = lambda: False
+    with pytest.raises(online.OnlineChangeRefused):
+        online.execute(cpu, online.digest(cpu.image()), image(PLUS_IL), tmp_path / 'a')
+    assert cpu.fc_count == 0
+
+
+@pytest.mark.parametrize('mode,relay,ok', [(False, 8061, False), (True, 8062, False), (True, 8061, True)])
+def test_result_checks_run_and_new_diagnostics(tmp_path, mode, relay, ok):
+    cpu = Cpu(image(BASE_IL))
+    cpu.running = lambda: mode if cpu.fc_count else True
+    cpu.diagnostics = lambda: {'lowest_error_relay': relay if cpu.fc_count else 8061}
+    report = online.execute(cpu, online.digest(cpu.image()), image(PLUS_IL), tmp_path / 'a')
+    assert report['program_verified'] and report['ok'] is ok
+    assert report['diagnostics_before']['lowest_error_relay'] == 8061
+    assert report['diagnostics_after']['lowest_error_relay'] == relay
+
+
+def test_preflight_failure_saved(tmp_path):
+    import json
+    with pytest.raises(online.OnlineChangeRefused):
+        online.execute(Cpu(image(BASE_IL)), '', image(PLUS_IL), tmp_path / 'a')
+    report = json.loads((tmp_path / 'a/report.json').read_text())
+    assert report['status'] == 'refused' and not report['rollback_attempted']
+
+
+def test_rollback_requires_original_end_even_with_matching_bytes(tmp_path):
+    cpu = Cpu(image(BASE_IL))
+    original_end = cpu.program_end
+    def wrong_end():
+        if cpu.fc_count == 2:
+            return original_end() + 2
+        return original_end()
+    cpu.program_end = wrong_end
+    def status(number):
+        if cpu.fc_count == 1:
+            raise OSError('status read failed')
+        return False
+    cpu.status_bit = status
+    report = online.execute(cpu, online.digest(cpu.image()), image(PLUS_IL), tmp_path / 'a')
+    assert report['after_matches_target'] and report['rollback_acknowledged']
+    assert not report['rollback_verified']
+
+
+def test_cli_refusal_saves_report_before_connection(monkeypatch, tmp_path, capsys):
+    import json
+    import sys
+    from fx3u import cli
+    monkeypatch.setattr(sys, 'argv', ['fx3u', 'online-change', str(tmp_path / 'missing'),
+                                     '--expected-sha256', '0', '--port', 'fake', '--wire-log',
+                                     str(tmp_path / 'log'), '--out-dir', str(tmp_path / 'out'), '--execute'])
+    monkeypatch.setattr(Session, 'open', lambda *args: pytest.fail('Unexpected connection attempt'))
+    with pytest.raises(SystemExit):
+        cli.main()
+    assert not json.loads(capsys.readouterr().out)['ok']
+    assert json.loads((tmp_path / 'out/report.json').read_text())['status'] == 'refused'

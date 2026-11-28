@@ -136,3 +136,12 @@ def test_error_registers_described():
     assert out['D8064']['group'] == 'parameter' and out['D8067']['group'] == 'operation'
     assert out['D8068'] == {'value': 123, 'meaning': 'Step number of the latched operation error'}
     assert set(out) == {'D8060', 'D8064', 'D8067', 'D8068'}
+
+
+def test_invalid_checksum_keeps_image_and_fails(tmp_path, qualified):
+    from fx3u.backup import backup
+    cpu = Cpu(qualified)
+    cpu.program = PROGRAM[:-2] + bytes(2)
+    report = backup(cpu, tmp_path / 'backup')
+    assert not report['program']['checksum_valid'] and not report['ok']
+    assert (tmp_path / 'backup/program.bin').read_bytes() == cpu.program

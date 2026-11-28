@@ -88,7 +88,7 @@ mixed-case strings and escaped quotes need separate qualification.
    `retain-dump` covers parameter and fixed latch ranges (incl. D512+, M1024+, S1000+, R).
    Comments are not covered. `retain-ranges` lists what is retentive now; take a
    `retain-dump` before any parameter change (STOP->RUN clears values outside the new
-   latch ranges). `retain-restore` writes latched values back in a short STOP.
+   latch ranges). `retain-restore` verifies all retained values in STOP by default.
    `rtc-read` / `rtc-set` read and set the real-time clock in RUN (docs/rtc.md).
    `backup` does all reads in one pass into one directory (docs/backup.md); its
    `retain/` sub-directory is a `retain-dump` directory.

@@ -140,3 +140,28 @@ def test_cli_time_checked_before_port(monkeypatch, tmp_path, capsys, text):
                               '--time', text])
     assert json.loads(capsys.readouterr().out)['ok'] is False
     assert not (tmp_path / 'w.jsonl').exists()
+
+
+@pytest.mark.parametrize('release_fails', [False, True])
+def test_hold_ack_lost_preserves_error_and_release_result(release_fails):
+    cpu = Clock()
+    force = cpu.force_special
+    def fault(number, on):
+        if not on and release_fails:
+            raise OSError('release failed')
+        force(number, on)
+        if on:
+            raise TimeoutError('hold ACK lost')
+    cpu.force_special = fault
+    with pytest.raises(TimeoutError, match='hold ACK lost') as err:
+        rtc.set_clock(cpu, dt.datetime(2026, 1, 1))
+    assert err.value.release['state'] == ('unknown' if release_fails else 'released')
+    assert cpu.hold is release_fails
+
+
+def test_wrong_weekday_fails_verification():
+    cpu = Clock()
+    write = cpu.write_clock_registers
+    cpu.write_clock_registers = lambda data: write(data[:-2] + bytes(2))
+    result = rtc.set_clock(cpu, dt.datetime(2026, 1, 1))
+    assert not result['after']['weekday_ok'] and not result['ok']

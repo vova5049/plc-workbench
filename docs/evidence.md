@@ -148,6 +148,8 @@ pieces, the protection field (`0x18008`, 8 bytes) and the word at area-0 `0x8152
 
 ## <a id="write_20261123"></a>Extended-area write — 2026-11-23
 
+C16 and T have no qualified write in this record.
+
 With the owner's consent, on devices the program does not use: `E16` wrote R100 = 0x1234,
 `E10` wrote D7000 = 0x5678, the M7000–M7007 byte = 0x81 and the S2000–S2007 byte = 0x01.
 Each write was ACKed and its read-back equalled the data; the GX monitor showed R100 =

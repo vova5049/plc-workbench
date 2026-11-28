@@ -53,7 +53,7 @@ def test_unknown_encodings_refused(offset, value):
 
 def test_system_ch1_and_warnings():
     header = bytearray(synthetic_header())
-    header[0x08:0x10] = b'KEYWORD1'  # not 0-9/A-F: unknown content, shown as hex
+    header[0x08:0x10] = b'KEYWORD1'
     struct.pack_into('<HH', header, 0x50, 0x1000 | 0x0300 | 0x80 | 0x5, 0x0089 | 0x0006)
     header[0x54:0x56] = bytes([3, 10])
     info = params.decode_parameters(bytes(header))
@@ -66,7 +66,7 @@ def test_system_ch1_and_warnings():
     assert not ch1['header'] and ch1['protocol'] == 'none' and ch1['control_line_code'] == 0
     assert len(info['warnings']) == 2 and not info['protection_field']['blank']
     assert info['protection_field']['state'] == 'other'
-    assert info['protection_field']['hex'] == b'KEYWORD1'.hex()
+    assert info['protection_field']['hex'] is None
 
 
 def test_ch1_high_byte_follows_d8120():
@@ -391,7 +391,7 @@ class WritableMemory(Memory):
         self.log.append('RUN' if run else 'STOP')
         self.run = run
 
-    def write_device_area(self, addr, data, area):
+    def write_device_area(self, addr, data, area, *, allow_unqualified=False):
         assert not self.run, 'write in RUN'
         self.writes += 1
         if self.fail_write_at == self.writes:
@@ -442,7 +442,7 @@ def test_restore_dry_run_writes_nothing(tmp_path):
 def test_restore_refuses_unqualified_frames_before_writing(tmp_path, monkeypatch):
     backup, _ = retain.load_dir(_dump_dir(tmp_path, 'b', Memory(synthetic_header())))
     cpu = _changed_cpu()
-    monkeypatch.setattr(retain, 'QUALIFIED_WRITE_AREAS', {0})
+    monkeypatch.setattr(Session, 'QUALIFIED_WRITE_FAMILIES', {'D'})
     with pytest.raises(ValueError, match='not hardware-qualified'):
         retain.restore(cpu, backup, tmp_path / 'r', execute=True)
     assert cpu.log == []
@@ -579,3 +579,130 @@ def test_memory_areas_inconsistent_and_unknown_count():
     info = _with_blocks(8, 0, 2, 0, (0, 1234, 0))
     assert not info['memory_areas']['offsets_consistent']
     assert any('do not match' in w for w in info['warnings'])
+
+
+def test_strict_verification_precedes_run(tmp_path):
+    cpu = _changed_cpu()
+    backup = retain.dump(Memory(synthetic_header()))[0]
+    change_mode = cpu.set_running
+    def transition(run):
+        change_mode(run)
+        if not run:
+            cpu.extended[6][100] ^= 1
+    cpu.set_running = transition
+    result = retain.restore(cpu, backup, tmp_path / 'strict', execute=True)
+    assert not result['ok'] and not cpu.running()
+    assert result['verification_mode'] == 'strict'
+
+
+def test_fast_restore_reports_order(tmp_path):
+    cpu = _changed_cpu()
+    result = retain.restore(cpu, retain.dump(Memory(synthetic_header()))[0],
+                            tmp_path / 'fast', execute=True, verification='fast')
+    assert result['ok'] and result['verification'] == 'not fully verified before RUN'
+
+
+def test_bad_reply_blocks_io_until_resynchronized():
+    port = HandshakePort([b'!', b'\x06'])
+    session = Session(port)
+    with pytest.raises(ValueError):
+        session.set_running(False)
+    with pytest.raises(ValueError, match='synchronization'):
+        session.write_clock_registers(bytes(14))
+    assert len(port.written) == 1
+    port.reset_input_buffer = lambda: None
+    port.replies = [b'\x06', *[bytes([v]) for v in frame('F75E')[:-2]], frame('F75E')[-2:], b'\x06']
+    session.resynchronize()
+    session.write_clock_registers(bytes(14))
+    assert len(port.written) == 4
+
+
+def test_restore_compares_all_keys(tmp_path):
+    backup = retain.dump(Memory(synthetic_header()))[0]
+    backup['values']['extra'] = 0
+    result = retain.restore(_changed_cpu(), backup, tmp_path / 'r', execute=True)
+    assert not result['ok'] and result['comparison']['only_before'] == ['extra']
+
+
+@pytest.mark.parametrize('name,value', [('M500', 2), ('S500', -1), ('D210', True),
+                                         ('R0', 65536), ('C255', 2**32), ('T246', 1.5)])
+def test_restore_refuses_invalid_value_before_stop(tmp_path, name, value):
+    backup = retain.dump(Memory(synthetic_header()))[0]
+    backup['values'][name] = value
+    cpu = _changed_cpu()
+    with pytest.raises(ValueError):
+        retain.restore(cpu, backup, tmp_path / 'r', execute=True)
+    assert not cpu.log
+
+
+def test_load_dir_checks_binary_values(tmp_path):
+    directory = _dump_dir(tmp_path, 'b', Memory(synthetic_header()))
+    path = directory / 'D.bin'
+    data = bytearray(path.read_bytes())
+    data[0] ^= 1
+    path.write_bytes(data)
+    with pytest.raises(ValueError):
+        retain.load_dir(directory)
+
+
+@pytest.mark.parametrize('kind', ['T_retentive', 'C16'])
+def test_unqualified_family_requires_override(tmp_path, kind):
+    cpu = _changed_cpu()
+    backup, _, _ = retain.dump(cpu)
+    span = next(s for s in backup['spans'] if s['kind'] == kind)
+    cpu.extended[0][span['address']] ^= 1
+    with pytest.raises(ValueError, match='not hardware-qualified'):
+        retain.restore(cpu, backup, tmp_path / 'blocked', execute=True)
+    assert not cpu.log
+    assert retain.restore(cpu, backup, tmp_path / 'allowed', execute=True, allow_unqualified=True)['ok']
+
+
+def test_failed_decode_masks_header(monkeypatch, tmp_path, capsys):
+    import sys
+    from fx3u import cli
+    header = bytearray(synthetic_header())
+    header[:2] = bytes(2)
+    header[8:16] = b'abcdefgh'
+    monkeypatch.setattr(Session, 'open', lambda *args: Memory(header))
+    monkeypatch.setattr(sys, 'argv', ['fx3u', 'params', '--port', 'fake', '--wire-log', str(tmp_path / 'log')])
+    with pytest.raises(SystemExit):
+        cli.main()
+    out = json.loads(capsys.readouterr().out)
+    assert not out['decoded'] and out['header_hex'][16:32] == '*' * 16
+
+
+@pytest.mark.parametrize('address', [0x0A00, 0x1000])
+def test_raw_family_write_requires_override(address):
+    port = HandshakePort([b'\x06'])
+    session = Session(port)
+    with pytest.raises(ValueError, match='not hardware-qualified'):
+        session.write_device_area(address, bytes(2), 0)
+    assert not port.written
+    session.write_device_area(address, bytes(2), 0, allow_unqualified=True)
+    assert len(port.written) == 1
+
+
+def test_failed_control_read_keeps_session_blocked():
+    port = HandshakePort([b'!', b'\x06', b'\x06'])
+    port.reset_input_buffer = lambda: None
+    session = Session(port)
+    with pytest.raises(ValueError):
+        session.running()
+    with pytest.raises(ValueError):
+        session.resynchronize()
+    with pytest.raises(ValueError, match='synchronization'):
+        session.running()
+    assert len(port.written) == 3
+
+
+def test_timeout_blocks_delayed_ack(monkeypatch):
+    import itertools
+    monkeypatch.setattr('fx3u.client.time.monotonic', itertools.count().__next__)
+    port = HandshakePort([])
+    session = Session(port)
+    with pytest.raises(TimeoutError):
+        session.write_clock_registers(bytes(14))
+    port.replies.append(b'\x06')
+    with pytest.raises(ValueError, match='synchronization'):
+        session.write_clock_registers(bytes(14))
+    assert len(port.written) == 1 and port.replies == [b'\x06']

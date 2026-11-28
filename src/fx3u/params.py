@@ -51,7 +51,7 @@ def _protection(raw):
     else:
         state = 'other'
     return {'state': state, 'blank': state == 'blank', 'keyword_set': state == 'keyword_set',
-            'hex': raw.hex() if state == 'other' else None,
+            'hex': None,
             'evidence': 'static: keyword field; set = 8 characters 0-9/A-F'}
 
 

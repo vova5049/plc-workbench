@@ -131,5 +131,6 @@ def _finish(out_dir, report, header, header_after, save):
     if header_after is not None and header is not None and not report['header_unchanged']:
         save('header-after.bin', header_after)
     report['finished'] = datetime.now(timezone.utc).isoformat()
-    report['ok'] = not report['errors'] and report['header_unchanged']
+    report['ok'] = (not report['errors'] and report['header_unchanged']
+                    and report.get('program', {}).get('checksum_valid') is not False)
     _write(out_dir, 'backup.json', report)

@@ -93,16 +93,35 @@ def set_clock(session, target, *, tolerance_s=3):
             raise ClockError('M8018 is OFF: no real-time clock')
         before = decode(session.read_device_area(D8013, 14))
         digits = before['year_digits']
-        session.force_special(8015, True)
         try:
+            session.force_special(8015, True)
             when = target() if callable(target) else target
             data = encode(when.replace(microsecond=0), digits)
             session.write_clock_registers(data)
-        finally:
-            session.force_special(8015, False)
+        except BaseException as exc:
+            try:
+                release = _release_hold(session)
+            except BaseException as release_exc:
+                release = {'state': 'unknown', 'error': repr(release_exc)}
+            exc.release = release
+            raise
+        release = _release_hold(session)
         after = decode(session.read_device_area(D8013, 14))
         error = special_bit(session, 8019)
         drift = (dt.datetime.fromisoformat(after['datetime']) - when.replace(microsecond=0)).total_seconds()
-        ok = not error and 0 <= drift <= tolerance_s
+        ok = after['weekday_ok'] and not error and 0 <= drift <= tolerance_s
         return {'ok': ok, 'before': before, 'written': plan_set(when, digits), 'after': after,
-                'clock_error': error, 'drift_s': drift}
+                'clock_error': error, 'drift_s': drift, 'release': release}
+
+
+def _release_hold(session):
+    try:
+        if getattr(session, 'sync_uncertain', False):
+            session.resynchronize()
+        session.force_special(8015, False)
+        if special_bit(session, 8015):
+            raise ClockError('M8015 remains ON')
+    except BaseException as exc:
+        exc.release = {'state': 'unknown', 'error': repr(exc)}
+        raise
+    return {'state': 'released'}
