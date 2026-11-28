@@ -131,8 +131,11 @@ reads every span in the current mode (saved to `before/`, about 3 minutes with R
 device family lacks write evidence unless the caller selects `--allow-unqualified`. With `--execute` it sends STOP (when
 RUN), re-reads each planned frame and aborts without writing if the program changed it
 after planning, and writes each frame with read-back. Default `--verification strict`
-saves the full stopped snapshot in `stopped/` and compares a full dump in STOP before RUN.
-A failed final comparison leaves the CPU stopped. Explicit `--verification fast` performs
+reads all retained values once more in STOP after the writes and compares them with the
+backup before RUN; a failed comparison leaves the CPU stopped. This full read makes STOP
+last minutes, not seconds: the report gives `full_read_estimate_s` (about 180 s for the
+default FX3U ranges at 9600 baud, transmission only). If a write fails, the written frames
+get their before-bytes back with read-back of each frame, then RUN. Explicit `--verification fast` performs
 the full comparison after the mode transition and records this order in the report. Values outside the frames are not written: they equalled the backup
 when planned. After a failure that follows a write, the before-bytes of the written frames
 are written back, then RUN. Writes go only to device images (C, T, D, M, S, R), never to

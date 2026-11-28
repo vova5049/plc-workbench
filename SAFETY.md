@@ -23,8 +23,8 @@ A PLC runs machines. This software can stop it and change its program. Read this
    the parameter header, latched values and the clock in one pass (docs/backup.md). `retain-restore --execute`
    writes latched values back in STOP (outputs follow STOP, see point 1); a restore overwrites
    values the program may have changed since the backup, so use it only with the program and
-   process state in mind. Strict restore saves a stopped snapshot and compares every retained
-   value in STOP before returning to RUN. A failed final comparison leaves the CPU stopped.
+   process state in mind. Strict restore (default) compares every retained
+   value in STOP before returning to RUN; STOP then lasts minutes (`full_read_estimate_s`). A failed final comparison leaves the CPU stopped.
    Explicit `--verification fast` checks individual frames in STOP and compares the full
    dump afterwards. The report records that full verification did not precede RUN. Nothing restores parameters or comments.
    `rtc-set --execute` changes the real-time clock in RUN; a program that switches on time

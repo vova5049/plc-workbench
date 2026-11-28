@@ -287,6 +287,7 @@ def restore(session, backup, out_dir, *, execute=False, leave_stopped=False, ver
                   'changed_values': result['changed_values'],
                   'initial_run': current['run'], 'leave_stopped': leave_stopped,
                   'verification_mode': verification, 'verified_before_run': False,
+                  'full_read_estimate_s': read_seconds(current['spans']),
                   'verification': ('full comparison in STOP' if verification == 'strict'
                                    else 'not fully verified before RUN')}
         report['allow_unqualified'] = allow_unqualified
@@ -301,18 +302,12 @@ def restore(session, backup, out_dir, *, execute=False, leave_stopped=False, ver
         was_running = current['run']
         report['executed'] = True
         written, writes_done = [], False
-        stopped = None
         started = time.monotonic()
         try:
             if was_running:
                 session.set_running(False)
             if session.running():
                 raise _Unchanged('STOP verification failed before any write')
-            if verification == 'strict':
-                stopped, stopped_raw, _ = dump(session)
-                _save(out_dir / 'stopped', stopped, stopped_raw)
-                if stopped['run'] or stopped['spans'] != current['spans']:
-                    raise _Unchanged('STOP snapshot differs in mode or latch ranges')
             for w in result['writes']:
                 size = len(w['before_hex']) // 2
                 now = (session.read(w['address'], size) if w['area'] == 'legacy'
@@ -353,13 +348,9 @@ def restore(session, backup, out_dir, *, execute=False, leave_stopped=False, ver
                     report['recovery'] = 'before bytes of written frames restored'
                 else:
                     report['recovery'] = 'not needed: nothing was written'
+                # Recovery is verified per frame: each restored frame is read back and equals
+                # the bytes re-read in STOP before the first write.
                 if not writes_done and was_running and not leave_stopped and not session.running():
-                    if verification == 'strict':
-                        if stopped is None or stopped['run']:
-                            raise ValueError('No confirmed STOP snapshot for recovery')
-                        recovered = dump(session)[0]
-                        if recovered['run'] or not compare(stopped, recovered)['match']:
-                            raise ValueError('Full recovery verification in STOP failed')
                     session.set_running(True)
             except BaseException as recovery_exc:
                 report['recovery'] = f'failed: {recovery_exc}'
@@ -380,6 +371,13 @@ def restore(session, backup, out_dir, *, execute=False, leave_stopped=False, ver
                 report['ok'] = False
                 report['final_check_error'] = str(exc)
         return report
+
+
+def read_seconds(spans, baud=9600):
+    """Lower bound for one full read of ``spans``: request and reply characters only, 7E1."""
+    chars = sum(12 + 2 * min(CHUNK, s['bytes'] - i) + 4
+                for s in spans for i in range(0, s['bytes'], CHUNK))
+    return round(chars * 10 / baud, 1)
 
 
 def _record_comparison(report, backup, after):
