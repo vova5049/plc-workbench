@@ -106,8 +106,12 @@ class NakError(ValueError):
 # are replayed. A CPU with another 0x0EE8 value stays at 9600.
 BAUD_HIGH = 115200
 BAUD_PAIRS = {bytes.fromhex('e5338a94'): bytes.fromhex('d02b0804'),
-              bytes.fromhex('9b57ee71'): bytes.fromhex('c82a9e30')}
+              bytes.fromhex('9b57ee71'): bytes.fromhex('c82a9e30'),
+              bytes.fromhex('3070bfa2'): bytes.fromhex('859cb82c')}  # 3rd CPU, GX session 2026-12-02
 BAUD_SETTLE_S = .12  # GX: ~130 ms between the A5 ACK and the ENQ at 115200
+# A shared line (a node that polls the CPU and yields on a foreign byte): the first ENQ may meet the
+# end of a reply to the other master. GX also repeats its first ENQ.
+PROBE_ATTEMPTS, PROBE_GAP_S = 4, .3
 
 
 def _apply_dcb(port):
@@ -149,9 +153,8 @@ class Session:
             session = cls(port, log)
             if baud != 9600 and session._probe(BAUD_HIGH):
                 session.baud_note = 'cpu already at 115200'
-            else:
-                session._set_speed(9600)
-                session.handshake()
+            elif not session._probe(9600):
+                session.handshake()  # the qualified 9600 path decides (NAK retries, errors)
             if session.read(0x0E02, 2) != bytes.fromhex('f75e'):
                 raise ValueError('CPU version differs from qualified 3.11 profile')
             if baud != 9600 and session.baudrate != BAUD_HIGH:
@@ -170,16 +173,19 @@ class Session:
         self.baudrate = baud
         self.port.reset_input_buffer()
 
-    def _probe(self, baud):
-        """One ENQ at ``baud``; True on ACK. Any other reply leaves the speed unchanged for the caller."""
+    def _probe(self, baud, attempts=PROBE_ATTEMPTS):
+        """Up to ``attempts`` ENQ at ``baud``; True on the first ACK (NAK or foreign bytes: wait, again)."""
         self._set_speed(baud)
-        try:
-            self.ack(b'\x05')
-            return True
-        except (ValueError, TimeoutError):
-            self.sync_uncertain = False
-            self.port.reset_input_buffer()
-            return False
+        for attempt in range(attempts):
+            try:
+                self.ack(b'\x05')
+                return True
+            except (ValueError, TimeoutError):
+                self.sync_uncertain = False
+                if attempt + 1 < attempts:
+                    time.sleep(PROBE_GAP_S)
+                self.port.reset_input_buffer()
+        return False
 
     def _switch_high(self):
         """GX sequence at 9600: read 0x0EE8, write the known pair to 0x0EEC, A5, then ENQ at 115200.

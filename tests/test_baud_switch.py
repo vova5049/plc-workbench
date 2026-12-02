@@ -90,3 +90,28 @@ def test_probe_finds_a_cpu_already_at_115200_and_rejects_a_wrong_speed():
 
 def test_readback_bound_follows_the_speed():
     assert client.image_readback_lower_bound(32000, 115200)['response_data_min_seconds'] == pytest.approx(5.556, 0.01)
+
+
+def test_probe_survives_a_foreign_reply_on_a_shared_line():
+    cpu = Cpu(speed=115200)
+    s = Session(cpu)
+    s._set_speed(115200)
+    cpu.out += frame('000000')  # the end of a reply to the node, before our ACK
+    real_write = cpu.write
+    first = [True]
+
+    def write(tx):
+        if first[0]:
+            first[0] = False
+            cpu.writes.append(bytes(tx))
+            return len(tx)  # the CPU was busy with the node: no ACK for this ENQ
+        return real_write(tx)
+    cpu.write = write
+    assert s._probe(115200)
+
+
+def test_third_known_pair():
+    cpu = Cpu(guard='3070BFA2')
+    s = Session(cpu)
+    s._switch_high()
+    assert cpu.key == '859CB82C'
