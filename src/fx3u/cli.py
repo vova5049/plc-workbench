@@ -70,6 +70,8 @@ def _online_change(args):
             args.wire_log.parent.mkdir(parents=True, exist_ok=True)
             with args.wire_log.open('x', encoding='utf-8', buffering=1) as log:
                 with closing(_open(args, log)) as session:
+                    if args.full_region:
+                        session.qualify_full_region()
                     if args.execute:
                         online.execute_with_report(session, args.expected_sha256, candidate,
                                                    args.out_dir, report)
@@ -190,6 +192,8 @@ def main():
             cmd.add_argument('--expected-sha256', required=True, help='SHA256 of the live program before the change')
             cmd.add_argument('--out-dir', type=Path, required=True)
             cmd.add_argument('--execute', action='store_true', help='Without this flag only read and plan')
+            cmd.add_argument('--full-region', action='store_true',
+                             help='Use the qualified 32,000-byte program layout (programs over 6,096 bytes)')
         if name == 'rtc-set':
             when = cmd.add_mutually_exclusive_group(required=True)
             when.add_argument('--pc-time', action='store_true', help='Local time of this computer when sent')
