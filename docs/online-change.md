@@ -41,3 +41,9 @@ The final program equals the one before the test.
 
 Not covered: GX also writes its project metadata into CPU memory during an online change;
 the toolkit does not.
+
+Second CPU (FX3U 3.21, 2026-12-02, production program 8,084 B): `--full-region` (new) uses the
+32,000-byte layout. One FC frame appended `LD M8000 / OUT M255` (12 → 16 B at the END block):
+status `ok`, program SHA as planned, RUN, no new error, outputs unchanged; M255 read ON. The
+reverse frame restored the exact image (full-region SHA equal to before). A removed coil keeps its
+last state: M255 stayed ON until written 0.
