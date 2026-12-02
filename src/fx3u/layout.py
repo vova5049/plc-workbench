@@ -21,6 +21,16 @@ OBSERVED_16K = ProgramLayout(
 )
 
 
+# Same 16k layout (capacity, program blocks, offsets), other parameters: D latch 200-511 instead of
+# the first sample. Seen on an FX3U 3.21 CPU, 2026-12-02 (backup with header unchanged before/after).
+OBSERVED_16K_D200_511 = ProgramLayout(
+    name="fx3u_16k_latch_d200_511",
+    base=0x1805C,
+    capacity=32000,
+    static_header_sha256="977bc88f0ccd8d9aeaaed48f8712bb9fa3e8bb86fca3f4ebccdd58439db2d3a1",
+)
+
+
 def static_header_digest(header):
     if len(header) != 92:
         raise ValueError("Wrong program-header length")
@@ -28,16 +38,18 @@ def static_header_digest(header):
 
 
 def qualify_program_header(header):
-    if static_header_digest(header) != OBSERVED_16K.static_header_sha256:
-        raise ValueError(
-            "Unknown program header/layout; extended program access refused"
-        )
-    return OBSERVED_16K
+    digest = static_header_digest(header)
+    for layout in (OBSERVED_16K, OBSERVED_16K_D200_511):  # module globals: tests replace them
+        if digest == layout.static_header_sha256:
+            return layout
+    raise ValueError(
+        "Unknown program header/layout; extended program access refused"
+    )
 
 
 def validate_program_checksum(header, program):
-    qualify_program_header(header)
-    if len(program) != OBSERVED_16K.capacity:
+    layout = qualify_program_header(header)
+    if len(program) != layout.capacity:
         raise ValueError("Wrong program-window length")
     actual = sum(value for (value,) in struct.iter_unpack("<H", program)) & 0xFFFF
     expected = struct.unpack_from("<H", header, 2)[0]
