@@ -13,6 +13,24 @@ from .bytecode import Instruction, assemble, disassemble, parse_il
 from .client import REGION_SIZE, Session, digest
 
 
+def _baud(text):
+    if text == 'auto':
+        return text
+    if text in ('9600', '115200'):
+        return int(text)
+    raise argparse.ArgumentTypeError('9600, 115200 or auto')
+
+
+def _open(args, log):
+    from .client import Session
+    session = Session.open(args.port, log, getattr(args, 'baud', 9600))
+    import sys as _sys
+    note = getattr(session, 'baud_note', None)
+    print(f"port {args.port}: {getattr(session, 'baudrate', '?')} baud" + (f' ({note})' if note else ''),
+          file=_sys.stderr, flush=True)
+    return session
+
+
 def _int_auto(text):
     return int(text, 0)  # decimal, 0x.. hex; ValueError -> argparse usage error
 
@@ -46,7 +64,7 @@ def _online_change(args):
             candidate = args.image.read_bytes()
             args.wire_log.parent.mkdir(parents=True, exist_ok=True)
             with args.wire_log.open('x', encoding='utf-8', buffering=1) as log:
-                with closing(Session.open(args.port, log)) as session:
+                with closing(_open(args, log)) as session:
                     if args.execute:
                         online.execute_with_report(session, args.expected_sha256, candidate,
                                                    args.out_dir, report)
@@ -109,6 +127,7 @@ def main():
     lw.add_argument('value', type=_int_auto)
     lw.add_argument('--allow', type=Path, required=True, help='JSON {"allow": ["M240-M255", "D24-D49"]}; Y octal; mandatory')
     lw.add_argument('--port', help='COM port; needed (with --wire-log) only for --execute')
+    lw.add_argument('--baud', type=_baud, default='auto', help='9600, 115200 or auto (default: 115200 when the CPU is there or switches like with GX, else 9600)')
     lw.add_argument('--wire-log', type=Path, help='New JSONL file, exclusive creation; needed for --execute')
     lw.add_argument('--execute', action='store_true', help='Send the write (RUN required, one attempt, one read-back)')
     fleet.add_arguments(sub.add_parser('fleet-watch', help='Read-only polling of several named COM ports'))
@@ -117,6 +136,7 @@ def main():
     rr = sub.add_parser('retain-ranges', help='Which devices are retentive: parameter latch ranges and '
                         'fixed CPU ranges (read-only live, or offline with --header)')
     rr.add_argument('--port')
+    rr.add_argument('--baud', type=_baud, default='auto', help='9600, 115200 or auto (default: 115200 when the CPU is there or switches like with GX, else 9600)')
     rr.add_argument('--wire-log', type=Path, help='New JSONL file, exclusive creation (live read)')
     rr.add_argument('--header', type=Path, help='Offline: saved 92-byte header.bin')
     rp = sub.add_parser('retain-restore-plan', help='Offline: plan the writes that would restore a '
@@ -143,6 +163,7 @@ def main():
                                    'unless --execute (STOP, write, verify, RUN)'}
         cmd = sub.add_parser(name, help=helps.get(name))
         cmd.add_argument('--port', required=True)
+        cmd.add_argument('--baud', type=_baud, default='auto', help='9600, 115200 or auto (default: 115200 when the CPU is there or switches like with GX, else 9600)')
         cmd.add_argument('--wire-log', type=Path, required=True, help='New JSONL file, exclusive creation')
         if name in ('dump', 'deploy', 'retain-dump', 'retain-restore', 'backup'):
             cmd.add_argument('--out-dir', type=Path, required=True)
@@ -233,7 +254,7 @@ def main():
             p.error('--execute needs --wire-log')
         args.wire_log.parent.mkdir(parents=True, exist_ok=True)
         with args.wire_log.open('x', encoding='utf-8', buffering=1) as log:
-            session = Session.open(args.port, log)
+            session = _open(args, log)
             try:
                 result = live.run_plan(session, plan, allow)
             except live.LiveWriteRefused as exc:
@@ -344,7 +365,7 @@ def main():
             if not args.wire_log:
                 p.error('--wire-log is required with --port')
             with args.wire_log.open('x', encoding='utf-8') as log:
-                session = Session.open(args.port, log)
+                session = _open(args, log)
                 try:
                     header = session.read_header()
                 finally:
@@ -426,7 +447,7 @@ def main():
         from sys import stderr
         minimum = candidate_info['full_image_readback']['response_data_min_seconds']
         print(f'Full-image verification in STOP: response data alone needs at least '
-              f'{minimum:.2f} s at 9600 baud 7E1. This excludes writes, requests and '
+              f'{minimum:.2f} s at 9600 baud 7E1 (about 1/12 of it at 115200). This excludes writes, requests and '
               'delays; actual STOP duration is not hardware-qualified.', file=stderr, flush=True)
     if args.command == 'online-change':
         return _online_change(args)
@@ -438,7 +459,7 @@ def main():
             with input_report.open('x', encoding='utf-8') as details:
                 json.dump(candidate_info, details, indent=2)
                 details.write('\n')
-        session = Session.open(args.port, log)
+        session = _open(args, log)
         try:
             if getattr(args,'full_region',False):
                 session.qualify_full_region()

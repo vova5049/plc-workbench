@@ -13,16 +13,16 @@ from .bytecode import REGION_SIZE, disassemble
 BASE, BLOCK = 0x1805C, 254
 
 
-def image_readback_lower_bound(size):
+def image_readback_lower_bound(size, baudrate=9600):
     """Wire minimum for response data only; never a STOP-duration estimate.
 
-    Qualified transport is 9600 baud, 7E1: start + 7 data + parity + stop
+    Transport is 9600 or 115200 baud, 7E1: start + 7 data + parity + stop
     equals ten bits for each of the two ASCII HEX characters per image byte.
     Requests, framing, writes, adapter delays and recovery are excluded.
     """
     return {'image_bytes': size, 'ascii_hex_characters': size * 2,
-            'baudrate': 9600, 'serial_format': '7E1', 'bits_per_character': 10,
-            'response_data_min_seconds': size * 2 * 10 / 9600,
+            'baudrate': baudrate, 'serial_format': '7E1', 'bits_per_character': 10,
+            'response_data_min_seconds': size * 2 * 10 / baudrate,
             'scope': 'response data only; excludes framing, requests, writes and delays',
             'hardware_stop_timing_qualified': False}
 
@@ -100,39 +100,103 @@ class NakError(ValueError):
     """The CPU answered NAK (0x15). Other unexpected bytes raise plain ValueError."""
 
 
+# 115200: the frames GX sends before the switch (passive traces 2026-11-07 and 2026-11-23, and the
+# fx3u-node firmware that replays them since 2026-12): read 4 B at 0x0EE8 (a value of this CPU), write
+# the matching 4 B to 0x0EEC, then "A5". The meaning of the values is unknown; only pairs seen from GX
+# are replayed. A CPU with another 0x0EE8 value stays at 9600.
+BAUD_HIGH = 115200
+BAUD_PAIRS = {bytes.fromhex('e5338a94'): bytes.fromhex('d02b0804'),
+              bytes.fromhex('9b57ee71'): bytes.fromhex('c82a9e30')}
+BAUD_SETTLE_S = .12  # GX: ~130 ms between the A5 ACK and the ENQ at 115200
+
+
+def _apply_dcb(port):
+    """Hardware handshake profile of the qualified SC-09 adapter (again after each speed change)."""
+    from serial import win32
+    dcb = win32.DCB()
+    dcb.DCBlength = ctypes.sizeof(dcb)
+    if not win32.GetCommState(port._port_handle, ctypes.byref(dcb)):
+        raise OSError('GetCommState failed')
+    dcb.fOutxCtsFlow, dcb.fDtrControl, dcb.fRtsControl = 1, 0, 1
+    if not win32.SetCommState(port._port_handle, ctypes.byref(dcb)):
+        raise OSError('SetCommState failed')
+
+
 class Session:
     """One lock per serial handle. Do not share an adapter with another process."""
     sync_uncertain = False
+    baudrate = 9600
+    baud_note = None
 
     def __init__(self, port, log=None):
         self.port, self.log = port, log
         self.lock = threading.RLock()
 
     @classmethod
-    def open(cls, name, log=None):
+    def open(cls, name, log=None, baud=9600):
+        """baud: 9600 (qualified default), 115200 (fail if not reached) or 'auto' (115200 when the
+        CPU is already there or switches like with GX, else 9600; see ``baud_note``)."""
+        if baud not in (9600, BAUD_HIGH, 'auto'):
+            raise ValueError('baud must be 9600, 115200 or auto')
         if sys.platform != 'win32':
             raise RuntimeError('Live transport is qualified only with native Windows Python')
         import serial
-        from serial import win32
         port = serial.Serial(name, baudrate=9600, bytesize=7, parity='E', stopbits=1,
                              timeout=.2, write_timeout=2)
         try:
-            dcb = win32.DCB()
-            dcb.DCBlength = ctypes.sizeof(dcb)
-            if not win32.GetCommState(port._port_handle, ctypes.byref(dcb)):
-                raise OSError('GetCommState failed')
-            dcb.fOutxCtsFlow, dcb.fDtrControl, dcb.fRtsControl = 1, 0, 1
-            if not win32.SetCommState(port._port_handle, ctypes.byref(dcb)):
-                raise OSError('SetCommState failed')
+            _apply_dcb(port)
             port.reset_input_buffer()  # Purge AFTER DCB, not before.
             session = cls(port, log)
-            session.handshake()
+            if baud != 9600 and session._probe(BAUD_HIGH):
+                session.baud_note = 'cpu already at 115200'
+            else:
+                session._set_speed(9600)
+                session.handshake()
             if session.read(0x0E02, 2) != bytes.fromhex('f75e'):
                 raise ValueError('CPU version differs from qualified 3.11 profile')
+            if baud != 9600 and session.baudrate != BAUD_HIGH:
+                session.baud_note = session._switch_high()
+                if baud == BAUD_HIGH and session.baudrate != BAUD_HIGH:
+                    raise ValueError(f'115200 not reached: {session.baud_note}')
             return session
         except BaseException:
             port.close()
             raise
+
+    def _set_speed(self, baud):
+        if self.port.baudrate != baud:
+            self.port.baudrate = baud
+            _apply_dcb(self.port)  # pyserial rebuilds the DCB on a speed change
+        self.baudrate = baud
+        self.port.reset_input_buffer()
+
+    def _probe(self, baud):
+        """One ENQ at ``baud``; True on ACK. Any other reply leaves the speed unchanged for the caller."""
+        self._set_speed(baud)
+        try:
+            self.ack(b'\x05')
+            return True
+        except (ValueError, TimeoutError):
+            self.sync_uncertain = False
+            self.port.reset_input_buffer()
+            return False
+
+    def _switch_high(self):
+        """GX sequence at 9600: read 0x0EE8, write the known pair to 0x0EEC, A5, then ENQ at 115200.
+        Returns a note; on failure the session is back at a confirmed 9600."""
+        guard = bytes(data_bytes(self.exchange(frame('E000EE804')), 4))
+        key = BAUD_PAIRS.get(guard)
+        if key is None:
+            return f'0x0EE8={guard.hex()}: no GX pair, stays at 9600'
+        self.ack(frame('E100EEC04' + key.hex().upper()))
+        self.ack(frame('A5'))
+        time.sleep(BAUD_SETTLE_S)
+        if self._probe(BAUD_HIGH) and self.read(0x0E02, 2) == bytes.fromhex('f75e'):
+            return 'switched to 115200 (GX sequence)'
+        self._set_speed(9600)
+        time.sleep(BAUD_SETTLE_S)
+        self.handshake()
+        return 'switch to 115200 failed, back at 9600'
 
     def close(self):
         self.port.close()
@@ -463,7 +527,7 @@ class Session:
                       'ram_only': True, 'leave_stopped': leave_stopped,
                       'pre_run_image_verified': False,
                       'verification_policy': 'full_image_in_stop',
-                      'full_image_readback': image_readback_lower_bound(self.region_size),
+                      'full_image_readback': image_readback_lower_bound(self.region_size, self.baudrate),
                       'stop_intervals': [], 'stop_request_to_run_seconds': [],
                       'stop_timing_scope': 'host-observed STOP request to confirmed RUN; '
                       'phase intervals may share one continuous STOP; uncertain CPU time is included'}

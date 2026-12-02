@@ -731,7 +731,7 @@ def test_cli_execute_uses_session_and_reports(tmp_path, monkeypatch, capsys):
 
     plc = FakePLC()
     opened = []
-    monkeypatch.setattr(cli.Session, "open", classmethod(lambda cls, name, log=None: opened.append(name) or plc))
+    monkeypatch.setattr(cli.Session, "open", classmethod(lambda cls, name, log=None, baud=9600: opened.append(name) or plc))
     log = tmp_path / "wire.jsonl"
     code, out, _ = run_cli(
         monkeypatch, capsys, "live-write", "M250", "1", "--allow", str(allow_file(tmp_path)),
@@ -746,7 +746,7 @@ def test_cli_execute_exit_code_for_uncertain_write(tmp_path, monkeypatch, capsys
     from fx3u import cli
 
     plc = FakePLC(reply="lost_ack")
-    monkeypatch.setattr(cli.Session, "open", classmethod(lambda cls, name, log=None: plc))
+    monkeypatch.setattr(cli.Session, "open", classmethod(lambda cls, name, log=None, baud=9600: plc))
     code, out, _ = run_cli(
         monkeypatch, capsys, "live-write", "D44", "5", "--allow", str(allow_file(tmp_path)),
         "--port", "COM254", "--wire-log", str(tmp_path / "w.jsonl"), "--execute",
@@ -759,7 +759,7 @@ def test_cli_execute_stop_is_refused_nonzero(tmp_path, monkeypatch, capsys):
     from fx3u import cli
 
     plc = FakePLC(run=False)
-    monkeypatch.setattr(cli.Session, "open", classmethod(lambda cls, name, log=None: plc))
+    monkeypatch.setattr(cli.Session, "open", classmethod(lambda cls, name, log=None, baud=9600: plc))
     code, out, err = run_cli(
         monkeypatch, capsys, "live-write", "M250", "1", "--allow", str(allow_file(tmp_path)),
         "--port", "COM254", "--wire-log", str(tmp_path / "w.jsonl"), "--execute",
