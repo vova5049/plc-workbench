@@ -112,3 +112,14 @@ def test_third_known_pair():
     s = Session(cpu)
     s._switch_high()
     assert cpu.key == '859CB82C'
+
+
+def test_second_known_header_is_qualified_and_others_refused(monkeypatch):
+    from fx3u import layout
+    header = bytes(range(92))
+    monkeypatch.setattr(layout, 'OBSERVED_16K_D200_511', layout.ProgramLayout(
+        name='d200', base=layout.OBSERVED_16K_D200_511.base, capacity=32000,
+        static_header_sha256=layout.static_header_digest(header)))
+    assert layout.qualify_program_header(header).name == 'd200'
+    with pytest.raises(ValueError):
+        layout.qualify_program_header(bytes(92))
