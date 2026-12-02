@@ -145,6 +145,7 @@ class Session:
     sync_uncertain = False
     cpu_version = QUALIFIED_CPU  # D8001 the caller accepted (another value: explicit, unqualified)
     baudrate = 9600
+    network = False
     baud_note = None
 
     def __init__(self, port, log=None):
@@ -157,24 +158,36 @@ class Session:
         CPU is already there or switches like with GX, else 9600; see ``baud_note``)."""
         if baud not in (9600, BAUD_HIGH, 'auto'):
             raise ValueError('baud must be 9600, 115200 or auto')
-        if sys.platform != 'win32':
-            raise RuntimeError('Live transport is qualified only with native Windows Python')
         import serial
-        port = serial.Serial(name, baudrate=9600, bytesize=7, parity='E', stopbits=1,
-                             timeout=.2, write_timeout=2)
+        network = str(name).startswith('socket://')
+        if network:
+            # fx3u-node network deploy: the node relays raw bytes at its own UART speed (it already
+            # switched the CPU); the host does not change speed, so no GX switch sequence here.
+            port = serial.serial_for_url(name, timeout=.2, write_timeout=2)
+        else:
+            if sys.platform != 'win32':
+                raise RuntimeError('Live transport is qualified only with native Windows Python')
+            port = serial.Serial(name, baudrate=9600, bytesize=7, parity='E', stopbits=1,
+                                 timeout=.2, write_timeout=2)
         try:
-            _apply_dcb(port)
+            if not network:
+                _apply_dcb(port)
             port.reset_input_buffer()  # Purge AFTER DCB, not before.
             session = cls(port, log)
+            session.network = network
             session.cpu_version = cpu_version
-            if baud != 9600 and session._probe(BAUD_HIGH):
+            if network:
+                if not session._probe(BAUD_HIGH):
+                    session.handshake()
+                session.baud_note = 'network relay (node UART speed)'
+            elif baud != 9600 and session._probe(BAUD_HIGH):
                 session.baud_note = 'cpu already at 115200'
             elif not session._probe(9600):
                 session.handshake()  # the qualified 9600 path decides (NAK retries, errors)
             if not session._cpu_ok():
                 raise ValueError(f'CPU version D8001={session._d8001()} differs from the accepted {cpu_version} '
                                  f'(qualified: {QUALIFIED_CPU}; another value needs --cpu-version)')
-            if baud != 9600 and session.baudrate != BAUD_HIGH:
+            if baud != 9600 and session.baudrate != BAUD_HIGH and not network:
                 session.baud_note = session._switch_high()
                 if baud == BAUD_HIGH and session.baudrate != BAUD_HIGH:
                     raise ValueError(f'115200 not reached: {session.baud_note}')
@@ -190,7 +203,9 @@ class Session:
         return self._d8001() == self.cpu_version
 
     def _set_speed(self, baud):
-        if self.port.baudrate != baud:
+        if getattr(self, 'network', False):
+            pass  # the node owns the UART speed
+        elif self.port.baudrate != baud:
             self.port.baudrate = baud
             _apply_dcb(self.port)  # pyserial rebuilds the DCB on a speed change
         self.baudrate = baud
