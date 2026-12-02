@@ -39,7 +39,7 @@ class Cpu:
             self.out += b'\x06'
         elif tx == frame('A5'):
             self.out += b'\x06'
-            if self.follows and self.key == KNOWN_KEY:
+            if self.follows and self.key == client.baud_key(bytes.fromhex(self.guard)).hex().upper():
                 self.speed = 115200
         else:
             self.out += b'\x15'
@@ -65,12 +65,9 @@ def test_switch_with_known_pair_reaches_115200():
     assert s.read(0x0E02, 2) == bytes.fromhex('f75e')
 
 
-def test_unknown_guard_writes_nothing_and_stays_at_9600():
-    cpu = Cpu(guard='01020304')
-    s = Session(cpu)
-    note = s._switch_high()
-    assert 'no GX pair' in note and s.baudrate == 9600
-    assert not any(w.startswith(frame('E100EEC04')[:10]) or w == frame('A5') for w in cpu.writes)
+def test_key_function_reproduces_every_pair_seen_from_gx():
+    assert all(client.baud_key(g) == k for g, k in client.BAUD_PAIRS.items())
+    assert client.baud_key(bytes.fromhex('21c3bb8d')) == bytes.fromhex('632bbce4')
 
 
 def test_cpu_that_does_not_follow_ends_at_a_confirmed_9600():

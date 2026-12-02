@@ -102,12 +102,23 @@ class NakError(ValueError):
 
 # 115200: the frames GX sends before the switch (passive traces 2026-11-07 and 2026-11-23, and the
 # fx3u-node firmware that replays them since 2026-12): read 4 B at 0x0EE8 (a value of this CPU), write
-# the matching 4 B to 0x0EEC, then "A5". The meaning of the values is unknown; only pairs seen from GX
-# are replayed. A CPU with another 0x0EE8 value stays at 9600.
+# the matching 4 B to 0x0EEC, then "A5". The 0x0EEC value is a function of the 0x0EE8 value, found in
+# GX (EasySocket, decompiled function that writes 0x0EEC): x = 0x0EE8 as little-endian u32,
+# u = rotl(x, 18) + x, key = rotl(u, 2) ^ x. It reproduces all three pairs seen from GX (BAUD_PAIRS).
 BAUD_HIGH = 115200
 BAUD_PAIRS = {bytes.fromhex('e5338a94'): bytes.fromhex('d02b0804'),
               bytes.fromhex('9b57ee71'): bytes.fromhex('c82a9e30'),
               bytes.fromhex('3070bfa2'): bytes.fromhex('859cb82c')}  # 3rd CPU, GX session 2026-12-02
+
+
+def baud_key(guard):
+    """0x0EEC value for a 0x0EE8 value (4 bytes each), as GX computes it."""
+    rotl = lambda v, n: ((v << n) | (v >> (32 - n))) & 0xFFFFFFFF  # noqa: E731
+    x = int.from_bytes(bytes(guard), 'little')
+    u = (rotl(x, 18) + x) & 0xFFFFFFFF
+    return (rotl(u, 2) ^ x).to_bytes(4, 'little')
+
+
 BAUD_SETTLE_S = .12  # GX: ~130 ms between the A5 ACK and the ENQ at 115200
 # A shared line (a node that polls the CPU and yields on a foreign byte): the first ENQ may meet the
 # end of a reply to the other master. GX also repeats its first ENQ.
@@ -203,9 +214,7 @@ class Session:
         """GX sequence at 9600: read 0x0EE8, write the known pair to 0x0EEC, A5, then ENQ at 115200.
         Returns a note; on failure the session is back at a confirmed 9600."""
         guard = bytes(data_bytes(self.exchange(frame('E000EE804')), 4))
-        key = BAUD_PAIRS.get(guard)
-        if key is None:
-            return f'0x0EE8={guard.hex()}: no GX pair, stays at 9600'
+        key = baud_key(guard)
         self.ack(frame('E100EEC04' + key.hex().upper()))
         self.ack(frame('A5'))
         time.sleep(BAUD_SETTLE_S)
