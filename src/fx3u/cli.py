@@ -23,7 +23,12 @@ def _baud(text):
 
 def _open(args, log):
     from .client import Session
-    session = Session.open(args.port, log, getattr(args, 'baud', 9600))
+    version = getattr(args, 'cpu_version', None)
+    session = (Session.open(args.port, log, getattr(args, 'baud', 9600), version) if version
+               else Session.open(args.port, log, getattr(args, 'baud', 9600)))
+    if version and version != 24311:
+        print(f'WARNING: CPU D8001={version} accepted on request; tool qualification covers 24311 (3.11) only',
+              file=__import__('sys').stderr, flush=True)
     import sys as _sys
     note = getattr(session, 'baud_note', None)
     print(f"port {args.port}: {getattr(session, 'baudrate', '?')} baud" + (f' ({note})' if note else ''),
@@ -128,6 +133,7 @@ def main():
     lw.add_argument('--allow', type=Path, required=True, help='JSON {"allow": ["M240-M255", "D24-D49"]}; Y octal; mandatory')
     lw.add_argument('--port', help='COM port; needed (with --wire-log) only for --execute')
     lw.add_argument('--baud', type=_baud, default='auto', help='9600, 115200 or auto (default: 115200 when the CPU is there or switches like with GX, else 9600)')
+    lw.add_argument('--cpu-version', type=int, help='Accept this D8001 value (e.g. 24321 = FX3U 3.21); unqualified, explicit')
     lw.add_argument('--wire-log', type=Path, help='New JSONL file, exclusive creation; needed for --execute')
     lw.add_argument('--execute', action='store_true', help='Send the write (RUN required, one attempt, one read-back)')
     fleet.add_arguments(sub.add_parser('fleet-watch', help='Read-only polling of several named COM ports'))
@@ -137,6 +143,7 @@ def main():
                         'fixed CPU ranges (read-only live, or offline with --header)')
     rr.add_argument('--port')
     rr.add_argument('--baud', type=_baud, default='auto', help='9600, 115200 or auto (default: 115200 when the CPU is there or switches like with GX, else 9600)')
+    rr.add_argument('--cpu-version', type=int, help='Accept this D8001 value (e.g. 24321 = FX3U 3.21); unqualified, explicit')
     rr.add_argument('--wire-log', type=Path, help='New JSONL file, exclusive creation (live read)')
     rr.add_argument('--header', type=Path, help='Offline: saved 92-byte header.bin')
     rp = sub.add_parser('retain-restore-plan', help='Offline: plan the writes that would restore a '
@@ -164,6 +171,7 @@ def main():
         cmd = sub.add_parser(name, help=helps.get(name))
         cmd.add_argument('--port', required=True)
         cmd.add_argument('--baud', type=_baud, default='auto', help='9600, 115200 or auto (default: 115200 when the CPU is there or switches like with GX, else 9600)')
+        cmd.add_argument('--cpu-version', type=int, help='Accept this D8001 value (e.g. 24321 = FX3U 3.21); unqualified, explicit')
         cmd.add_argument('--wire-log', type=Path, required=True, help='New JSONL file, exclusive creation')
         if name in ('dump', 'deploy', 'retain-dump', 'retain-restore', 'backup'):
             cmd.add_argument('--out-dir', type=Path, required=True)

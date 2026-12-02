@@ -126,9 +126,13 @@ def _apply_dcb(port):
         raise OSError('SetCommState failed')
 
 
+QUALIFIED_CPU = 24311  # D8001 of the qualified FX3U (firmware 3.11)
+
+
 class Session:
     """One lock per serial handle. Do not share an adapter with another process."""
     sync_uncertain = False
+    cpu_version = QUALIFIED_CPU  # D8001 the caller accepted (another value: explicit, unqualified)
     baudrate = 9600
     baud_note = None
 
@@ -137,7 +141,7 @@ class Session:
         self.lock = threading.RLock()
 
     @classmethod
-    def open(cls, name, log=None, baud=9600):
+    def open(cls, name, log=None, baud=9600, cpu_version=QUALIFIED_CPU):
         """baud: 9600 (qualified default), 115200 (fail if not reached) or 'auto' (115200 when the
         CPU is already there or switches like with GX, else 9600; see ``baud_note``)."""
         if baud not in (9600, BAUD_HIGH, 'auto'):
@@ -151,12 +155,14 @@ class Session:
             _apply_dcb(port)
             port.reset_input_buffer()  # Purge AFTER DCB, not before.
             session = cls(port, log)
+            session.cpu_version = cpu_version
             if baud != 9600 and session._probe(BAUD_HIGH):
                 session.baud_note = 'cpu already at 115200'
             elif not session._probe(9600):
                 session.handshake()  # the qualified 9600 path decides (NAK retries, errors)
-            if session.read(0x0E02, 2) != bytes.fromhex('f75e'):
-                raise ValueError('CPU version differs from qualified 3.11 profile')
+            if not session._cpu_ok():
+                raise ValueError(f'CPU version D8001={session._d8001()} differs from the accepted {cpu_version} '
+                                 f'(qualified: {QUALIFIED_CPU}; another value needs --cpu-version)')
             if baud != 9600 and session.baudrate != BAUD_HIGH:
                 session.baud_note = session._switch_high()
                 if baud == BAUD_HIGH and session.baudrate != BAUD_HIGH:
@@ -165,6 +171,12 @@ class Session:
         except BaseException:
             port.close()
             raise
+
+    def _d8001(self):
+        return int.from_bytes(self.read(0x0E02, 2), 'little')
+
+    def _cpu_ok(self):
+        return self._d8001() == self.cpu_version
 
     def _set_speed(self, baud):
         if self.port.baudrate != baud:
@@ -197,7 +209,7 @@ class Session:
         self.ack(frame('E100EEC04' + key.hex().upper()))
         self.ack(frame('A5'))
         time.sleep(BAUD_SETTLE_S)
-        if self._probe(BAUD_HIGH) and self.read(0x0E02, 2) == bytes.fromhex('f75e'):
+        if self._probe(BAUD_HIGH) and self._cpu_ok():
             return 'switched to 115200 (GX sequence)'
         self._set_speed(9600)
         time.sleep(BAUD_SETTLE_S)
@@ -226,7 +238,7 @@ class Session:
             self.sync_uncertain = False
             try:
                 self.handshake()
-                if self.read(0x0E02, 2) != bytes.fromhex('f75e'):
+                if not self._cpu_ok():
                     raise ValueError('Control read differs from qualified CPU profile')
             except BaseException:
                 self.sync_uncertain = True
