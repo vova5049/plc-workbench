@@ -620,7 +620,8 @@ def main():
                 if use_extended_codec:
                     kwargs['decoder'] = candidate_decoder
                 result = session.deploy(candidate, args.expected_sha256, args.out_dir, **kwargs)
-                result.update(candidate_info)
+                # the plan's readback bound assumed 9600 before the port was open; keep the session's own
+                result.update({k: v for k, v in candidate_info.items() if k != 'full_image_readback'})
                 (args.out_dir/'result.json').write_text(json.dumps(result, indent=2)+'\n', encoding='utf-8')
                 print(json.dumps(result))
         finally:
