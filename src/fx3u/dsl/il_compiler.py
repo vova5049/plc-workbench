@@ -27,7 +27,7 @@ STEP_SIZE = {
     'STL': 1, 'RET': 1,
     'MC': 3, 'MCR': 2,
     'MOV': 5, 'MOVP': 5, 'CMP': 7, 'ZRST': 5,
-    'ADD': 7, 'SUB': 7, 'MUL': 7, 'DIV': 7, 'WAND': 7, 'WOR': 7, 'WXOR': 7, 'INC': 3, 'DEC': 3,
+    'ADD': 7, 'SUB': 7, 'MUL': 7, 'DIV': 7, 'WAND': 7, 'WOR': 7, 'WXOR': 7, 'INC': 3, 'DEC': 3, 'TWR': 3, 'TWRP': 3,
     'END': 1, 'FEND': 1, 'NOP': 1, 'SRET': 1,
     'CALL': 3, 'CALLP': 3, 'CJ': 3,
     'TO': 9, 'FROM': 9, 'DMOV': 9, 'DMUL': 13, 'DDIV': 13, 'DADD': 13, 'DSUB': 13, 'DCMP': 13,

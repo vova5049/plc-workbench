@@ -180,3 +180,24 @@ def test_simulate_cli_with_input_trace(tmp_path, monkeypatch, capsys):
     cli.main()
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [row["values"]["M1"] for row in rows] == [True, False, False]
+
+
+def test_twr_sets_clock_registers_in_manual_order():
+    sim = model("LD= D87 K1\nTWR D80\nLD= D87 K1\nMOV K0 D87\nLD X0\nTWRP D90\nEND\n")
+    for i, v in enumerate((2026, 12, 2, 18, 22, 58, 3)):
+        sim.write("D%d" % (80 + i), v)
+    sim.step(dt_ms=10)
+    assert [sim.read("D%d" % d) for d in range(8013, 8020)] == [0] * 7  # no request
+    sim.write("D87", 1)
+    sim.step(dt_ms=10)
+    assert [sim.read("D%d" % d) for d in range(8013, 8020)] == [58, 22, 18, 2, 12, 2026, 3]
+    assert sim.read("D87") == 0  # the program acknowledges the request
+    assert sim.read("D13") == 0  # D8013 is not D13
+    for i in range(7):
+        sim.write("D%d" % (90 + i), 1)
+    sim.set_bit("X0", True)
+    sim.step(dt_ms=10)
+    assert sim.read("D8018") == 1
+    sim.write("D96", 5)
+    sim.step(dt_ms=10)  # TWRP: no new edge, no write
+    assert sim.read("D8019") == 1

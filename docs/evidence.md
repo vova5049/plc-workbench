@@ -180,6 +180,15 @@ Passive GX *Set Clock* trace and `fx3u rtc-set` on the bench CPU: M8015 hold (`E
 D8013–D8019 in one `E10` write, M8019 off. +600 s and −600 s, drift 0 s, RUN, no error.
 See docs/rtc.md.
 
+## <a id="twr_20261202"></a>TWR from a program, 2026-12-02
+
+A user FX3U CPU in RUN ran a deployed program with `LD= D87 K1`, `TWR D80`, `LD= D87 K1`,
+`MOV K0 D87` (mnemonic code `0x015E` = 2·167 + 16, as the other FNC codes). An external node wrote
+local NTP time to D80–D86 (4-digit year, as D8018 held) and D87 = 1. The program cleared D87 within
+the next poll (100 ms); the clock read back from D8013–D8019 then differed from NTP by 1 s (before:
+28 224 s). One sample, one form (`TWR D`), no range or error cases. The simulator models the same
+register order.
+
 ## <a id="online_change_20261123"></a>Online program change in RUN, 2026-11-23
 
 `E1` into the program area in RUN: acknowledged, not applied, rolled back. Passive GX trace

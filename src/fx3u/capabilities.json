@@ -5389,8 +5389,10 @@
         "forms": []
       },
       "hardware_evidence_baseline": {
-        "status": "not_tested",
-        "evidence": [],
+        "status": "new_rung_executed",
+        "evidence": [
+          "twr_20261202"
+        ],
         "isolated_semantics_test": false
       },
       "current_encoder": {
@@ -5398,8 +5400,13 @@
         "forms": []
       },
       "qualification": {
-        "status": "not_functionally_qualified",
-        "evidence": []
+        "status": "functionally_tested_subset",
+        "cases": [
+          "TWR D80 (D80..D86 = NTP time)"
+        ],
+        "evidence": [
+          "twr_20261202"
+        ]
       },
       "experimental_encoder": {
         "status": "offline_oracle_calibrated",
@@ -5408,7 +5415,7 @@
         ],
         "runtime_dependency": "fx3u.experimental_codec; no Mitsubishi DLLs",
         "evidence": "extended_codec_campaign_20261107",
-        "cpu_semantics_sample": false,
+        "cpu_semantics_sample": true,
         "all_forms_hardware_qualified": false
       }
     },
@@ -9794,6 +9801,11 @@
       "id": "captured_user_program_20261107",
       "evidence": "docs/evidence.md#captured_user_program_20261107",
       "cases": "Byte-identical compile of a real 1585-instruction program vs. GX read-back; the program itself is private and not distributed"
+    },
+    {
+      "id": "twr_20261202",
+      "evidence": "docs/evidence.md#twr_20261202",
+      "cases": "TWR D80 under LD= D87 K1 in a deployed program; clock read back within 1 s of NTP"
     }
   ],
   "target_observations": {

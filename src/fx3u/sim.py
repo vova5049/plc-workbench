@@ -12,6 +12,7 @@ import struct
 from . import experimental_codec as codec
 
 BASES = {
+    "TWR",
     "LD",
     "LDI",
     "AND",
@@ -469,6 +470,13 @@ class ScanSimulator:
                     else ((value >> count) | (value << (width - count)))
                 )
                 self.write(a[0], result, width)
+            elif op == "TWR":
+                # FNC167: S..S+6 = year, month, day, hour, minute, second, weekday ->
+                # D8018, D8017, D8016, D8015, D8014, D8013, D8019 (manual TWR table; CPU sample
+                # docs/evidence.md#twr_20261202). Range checks of the CPU are not modeled.
+                kind, n = self._resolved(a[0])
+                for i, d in enumerate((8018, 8017, 8016, 8015, 8014, 8013, 8019)):
+                    self.write("D%d" % d, self.read(self._name(kind, n + i)))
             elif op == "FMOV":
                 count = self.read(a[2])
                 kind, n = self._resolved(a[1])
