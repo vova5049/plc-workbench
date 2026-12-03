@@ -201,3 +201,21 @@ def test_twr_sets_clock_registers_in_manual_order():
     sim.write("D96", 5)
     sim.step(dt_ms=10)  # TWRP: no new edge, no write
     assert sim.read("D8019") == 1
+
+
+def test_bmov_copies_word_blocks_and_overlaps():
+    sim = model("LD M8000\nBMOV D400 D206 K192\nEND\n")
+    for i in range(192):
+        sim.write("D%d" % (400 + i), i * 7 + 1)
+    sim.step(dt_ms=10)
+    assert [sim.read("D%d" % (206 + i)) for i in range(192)] == [i * 7 + 1 for i in range(192)]
+    for i in range(5):
+        sim.write("D%d" % (10 + i), i + 1)
+    model_up = model("LD M8000\nBMOV D10 D12 K5\nEND\n")
+    model_dn = model("LD M8000\nBMOV D12 D10 K5\nEND\n")
+    for m in (model_up, model_dn):
+        for i in range(7):
+            m.write("D%d" % (10 + i), i + 1)
+        m.step(dt_ms=10)
+    assert [model_up.read("D%d" % (10 + i)) for i in range(7)] == [1, 2, 1, 2, 3, 4, 5]
+    assert [model_dn.read("D%d" % (10 + i)) for i in range(7)] == [3, 4, 5, 6, 7, 6, 7]

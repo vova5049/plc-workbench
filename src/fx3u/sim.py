@@ -69,6 +69,7 @@ BASES = {
     "ROR",
     "DROR",
     "FMOV",
+    "BMOV",
     "ZRST",
     "SFTL",
     "SFTR",
@@ -485,6 +486,20 @@ class ScanSimulator:
                 values = [self.read(a[0])] * count
                 for i, value in enumerate(values):
                     self.write(self._name(kind, n + i), value)
+            elif op == "BMOV":
+                # FNC15, 16-bit word devices only (D/R). The CPU copies overlapping blocks without
+                # corruption (manual: transfer order follows the overlap); reading the whole source
+                # first gives the same result. Bit-digit operands (KnM) are not modeled.
+                count = self.read(a[2])
+                src_kind, src = self._resolved(a[0])
+                dst_kind, dst = self._resolved(a[1])
+                if src_kind not in "DR" or dst_kind not in "DR":
+                    raise NotImplementedError("BMOV is modeled for D/R word blocks only")
+                if not 0 <= count <= 32000:
+                    raise ValueError("Invalid block length")
+                values = [self.read(self._name(src_kind, src + i)) for i in range(count)]
+                for i, value in enumerate(values):
+                    self.write(self._name(dst_kind, dst + i), value)
             elif op == "ZRST":
                 kind, n = self._resolved(a[0])
                 end_kind, end = self._resolved(a[1])
