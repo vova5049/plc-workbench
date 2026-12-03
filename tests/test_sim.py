@@ -219,3 +219,13 @@ def test_bmov_copies_word_blocks_and_overlaps():
         m.step(dt_ms=10)
     assert [model_up.read("D%d" % (10 + i)) for i in range(7)] == [1, 2, 1, 2, 3, 4, 5]
     assert [model_dn.read("D%d" % (10 + i)) for i in range(7)] == [3, 4, 5, 6, 7, 6, 7]
+
+
+def test_csv_step_sizes_match_the_coder():
+    from fx3u.bytecode import Instruction
+    from fx3u.dsl.il_compiler import step_size
+    from fx3u.experimental_codec import assemble
+    for ins in (("BMOV", "D400", "D206", "K192"), ("FMOV", "K0", "D10", "K4"), ("DXOR", "D0", "D2", "D4"),
+                ("DAND", "D0", "D2", "D4"), ("DOR", "D0", "D2", "D4")):
+        data, _ = assemble([Instruction(ins[0], ins[1:]), Instruction("END", ())])
+        assert step_size(ins[0], list(ins[1:])) + 1 == len(data) // 2, ins

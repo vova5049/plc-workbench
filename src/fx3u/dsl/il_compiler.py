@@ -34,6 +34,9 @@ STEP_SIZE = {
     'FLT': 5, 'INT': 5, 'DCOS': 9, 'DSIN': 9, 'DTAN': 9,
     'DEADD': 13, 'DESUB': 13, 'DEMUL': 13, 'DEDIV': 13, 'DECMP': 13, 'DESQR': 13,
     'DHSCS': 13,   # High-Speed Counter Set (porownanie HSC 32-bit) — potw. w MAIN.csv
+    # FNC15 BMOV / FNC16 FMOV: 3 operandy 16-bit = 7 krokow; FNC26..28 32-bit = 13 krokow
+    # (ten sam rachunek co koder experimental_codec: 1 + 2*n, D-forma 1 + 4*n)
+    'BMOV': 7, 'FMOV': 7, 'DAND': 13, 'DOR': 13, 'DXOR': 13,
 }
 
 # Styki porównania 16-bit (LD=/AND>/OR<= …) = 5 kroków (potwierdzone: AND=, AND> w MAIN.csv).
