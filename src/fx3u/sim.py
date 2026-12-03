@@ -434,6 +434,11 @@ class ScanSimulator:
                         "WXOR": operator.xor,
                         "XOR": operator.xor,
                     }[op](x, y)
+                    lim = 1 << (width - 1)
+                    if op in {"ADD", "SUB"} and not -lim <= value < lim:
+                        # the CPU sets M8022/M8021 and stores a value that is not modulo 2**width
+                        # (manual ADD: "a portion of the carry"); a silent wrap hid a real bug
+                        raise ValueError(f"{m} overflow ({value}): CPU result is not modelled")
                     self.write(a[2], value, width)
             elif op in {"INC", "DEC", "NEG"}:
                 value = self.read(a[0], width)

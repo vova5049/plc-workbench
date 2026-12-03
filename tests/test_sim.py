@@ -229,3 +229,15 @@ def test_csv_step_sizes_match_the_coder():
                 ("DAND", "D0", "D2", "D4"), ("DOR", "D0", "D2", "D4")):
         data, _ = assemble([Instruction(ins[0], ins[1:]), Instruction("END", ())])
         assert step_size(ins[0], list(ins[1:])) + 1 == len(data) // 2, ins
+
+
+def test_add_sub_overflow_is_not_modelled():
+    # FX ADD/SUB sets M8022/M8021 and stores "a portion of the carry", not the modulo value:
+    # the simulator refuses instead of wrapping silently (hardware 2026-12-03, rolling sum).
+    for il in ("LD M8000\nADD K32767 K1 D0\nEND", "LD M8000\nSUB K-32768 K1 D0\nEND",
+               "LD M8000\nDADD K2147483647 K1 D0\nEND"):
+        with pytest.raises(ValueError, match="overflow"):
+            model(il).step()
+    s = model("LD M8000\nADD K32766 K1 D0\nDADD K65535 K65535 D2\nEND")
+    s.step()
+    assert s.read("D0") == 32767 and s.read("D2", 32) == 131070
