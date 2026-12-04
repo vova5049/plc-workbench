@@ -40,8 +40,12 @@ GENERIC = [
      'conversation or prompt heading'),
     (r'<\|(?:im_start|im_end|start_header_id|end_header_id|eot_id|user|assistant|system|developer)\|>|\[/?INST\]|<</?SYS>>',
      'conversation serialization marker'),
-    (r'(?i)^[ \t]*(?:[>*_#-][ \t]*)*(?:🤖[ \t]*)?(?:Generated|Written|Created|Verified|Reviewed|Assisted)[ \t]+(?:with|by|using)[ \t]+\[?'
-     r'(?:ChatGPT|GPT-\d[\w.-]*|Claude(?:[ \t]+Code\b|[ \t]+(?:Opus|Sonnet|Haiku|Fable|Instant|\d)\b[^<\n\]()]*)?|(?:OpenAI[ \t]+)?Codex|(?:GitHub[ \t]+)?Copilot)[ \t]*(?:\]|\(|[.!]?$)',
+    # Unambiguous tool names are refused whatever follows ("Reviewed by Copilot before release.").
+    # Bare "Claude" or "Codex" can be a person or another tool, so only a line that ends there is refused.
+    (r'(?i)^[ \t]*(?:[>*_#-][ \t]*)*(?:🤖[ \t]*)?(?:Generated|Written|Created|Verified|Reviewed|Assisted)[ \t]+(?:with|by|using)[ \t]+[\[*_]*'
+     r'(?:(?:ChatGPT|GPT-\d[\w.-]*|Claude[ \t]+(?:Opus|Sonnet|Haiku|Fable|Instant|\d)'
+     r'|Claude[ \t]+Code(?![ \t]+(?-i:[A-Z][a-z]))|OpenAI[ \t]+Codex|GitHub[ \t]+Copilot|(?-i:Copilot))(?![^\W_])'
+     r'|(?:Claude|Codex)[*_]*[ \t]*(?:\]|\(|[.!]?$))',
      'automated assistant signature'),
     # Model names only: a person called Claude ("Claude Nguyen", "Claude Codey") is not refused.
     (r'(?i)^[ \t]*Co-authored-by:[ \t]*' + r'(?:ChatGPT|GPT-\d[\w.-]*|Claude(?:[ \t]+Code\b|[ \t]+(?:Opus|Sonnet|Haiku|Fable|Instant|\d)\b[^<\n\]()]*)?|(?:OpenAI[ \t]+)?Codex|(?:GitHub[ \t]+)?Copilot)' + r'[ \t]*(?:<|$)',
