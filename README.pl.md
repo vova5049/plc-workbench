@@ -195,6 +195,12 @@ Domyślnym trybem pracy umiejętności jest offline. Zapis na rzeczywistym PLC w
 
 ## Testy
 
+> [!IMPORTANT]
+> **Opiekunowie: zasada publikacji.** To repo jest publiczne bez żadnego etapu eksportu.
+> Przed każdym wypchnięciem uruchom oba skanery poniżej z prywatnymi wzorcami; oba muszą zgłosić
+> 0 znalezisk. Opisy commitów zawierają tylko treść techniczną: bez linii przypisania asystentów,
+> linków do sesji i nazw modeli (skaner odrzuca linie przypisania, linki do sesji i podpisy asystentów). Szczegóły: [kontrole publikacji](docs/publication-audit.md).
+
 ```bash
 python -m pip install -e ".[dev]"
 python -m pytest -q

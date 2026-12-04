@@ -1,5 +1,14 @@
 # FX3U toolkit agent instructions
 
+> [!CAUTION]
+> **This repository is public. Every commit and every file is published as is.**
+> - Commit messages: engineering content only. **No `Co-Authored-By:` lines for assistants,
+>   no assistant session or share links, no model or provider names.** The scanner refuses them.
+> - Commit identity: the owner's GitHub noreply address, never a private e-mail.
+> - Before every push: `python scripts/check_public.py` and `python scripts/check_history.py`
+>   with private patterns configured; both must report 0 findings.
+>   Details: [publication checks](docs/publication-audit.md).
+
 The canonical toolkit implementation and these skill instructions live together
 in this checkout. Read the skill relevant to the task before using older global
 FX skill entrypoints:

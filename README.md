@@ -250,6 +250,12 @@ instruction; a manual entry or successful encoding is never a PLC test result.
 
 ## Tests
 
+> [!IMPORTANT]
+> **Maintainers: publishing rule.** This repository is public as is: there is no export step.
+> Before every push run both scanners below with private patterns configured; both must report
+> 0 findings. Commit messages carry engineering content only: no assistant attribution trailers,
+> session links or model names (the scanner refuses trailers, session links and assistant signatures). See [publication checks](docs/publication-audit.md).
+
 ```bash
 python -m pip install -e ".[dev]"
 python -m pytest -q

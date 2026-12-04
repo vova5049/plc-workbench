@@ -40,10 +40,17 @@ GENERIC = [
      'conversation or prompt heading'),
     (r'<\|(?:im_start|im_end|start_header_id|end_header_id|eot_id|user|assistant|system|developer)\|>|\[/?INST\]|<</?SYS>>',
      'conversation serialization marker'),
-    (r'(?i)^[ \t]*(?:[>*_#-][ \t]*)*(?:🤖[ \t]*)?(?:Generated|Written|Created)[ \t]+(?:with|by|using)[ \t]+\[?(?:ChatGPT|Claude(?:[ \t]+Code)?|Codex|GitHub[ \t]+Copilot)[ \t]*(?:\]|\(|[.!]?$)',
+    (r'(?i)^[ \t]*(?:[>*_#-][ \t]*)*(?:🤖[ \t]*)?(?:Generated|Written|Created|Verified|Reviewed|Assisted)[ \t]+(?:with|by|using)[ \t]+\[?'
+     r'(?:ChatGPT|GPT-\d[\w.-]*|Claude(?:[ \t]+Code\b|[ \t]+(?:Opus|Sonnet|Haiku|Fable|Instant|\d)\b[^<\n\]()]*)?|(?:OpenAI[ \t]+)?Codex|(?:GitHub[ \t]+)?Copilot)[ \t]*(?:\]|\(|[.!]?$)',
      'automated assistant signature'),
-    (r'(?i)^[ \t]*Co-authored-by:[ \t]*(?:ChatGPT|Claude(?:[ \t]+Code)?|Codex|GitHub[ \t]+Copilot)[ \t]*<',
+    # Model names only: a person called Claude ("Claude Nguyen", "Claude Codey") is not refused.
+    (r'(?i)^[ \t]*Co-authored-by:[ \t]*' + r'(?:ChatGPT|GPT-\d[\w.-]*|Claude(?:[ \t]+Code\b|[ \t]+(?:Opus|Sonnet|Haiku|Fable|Instant|\d)\b[^<\n\]()]*)?|(?:OpenAI[ \t]+)?Codex|(?:GitHub[ \t]+)?Copilot)' + r'[ \t]*(?:<|$)',
      'automated assistant attribution'),
+    (r'(?i)^[ \t]*Co-authored-by:[^\n<]*<[^>\n]*@anthropic\.com>', 'automated assistant attribution'),
+    (r'(?i)^[ \t]*Claude-Session:|claude\.ai/(?:code/session_|share/|chat/)|chatgpt\.com/(?:share|c)/|chat\.openai\.com/(?:share|c)/',
+     'automated assistant session link'),
+    # Review-finding tags left in comments, e.g. "(review A7)" or "(code review K1)".
+    (r'(?i)\((?:code |plan |final )?review [A-Z]{1,2}\d+(?:-\d+)?[a-z]?\)', 'review tag'),
     # Pair a chat role with its payload; a standalone role field is not enough.
     (r'''(?is)["']role["']\s*:\s*["'](?:user|assistant|human|system|developer)["'][^{}]*?["'](?:content|parts)["']\s*:''',
      'serialized conversation'),
@@ -59,7 +66,8 @@ SELF = {'scripts/check_public.py', 'tests/test_check_public.py'}
 SELF_SYNTAX_RULES = frozenset({
     'conversation role header', 'conversation or prompt heading',
     'conversation serialization marker', 'automated assistant signature',
-    'automated assistant attribution', 'serialized conversation',
+    'automated assistant attribution', 'automated assistant session link', 'review tag',
+    'serialized conversation',
 })
 TEXT_SPANNING = frozenset({'serialized conversation'})
 ALLOWLIST_FILE = '.public-scan-allowlist.json'

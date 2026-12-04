@@ -40,6 +40,23 @@ STOP/RUN, and power-loss recovery still need agreed requirements and PLC tests.
 The scan model is not a restart/power-cycle emulator. Diagnostic D100/D101 are
 an event counter and latest code, not a lossless event queue.
 
+## Publishing rule
+
+This repository is published as is. Before every push to GitHub:
+
+1. `python scripts/check_public.py` and `python scripts/check_history.py` with the
+   owner's private patterns configured. Both must report 0 findings.
+2. Commit messages carry engineering content only. Assistant attribution trailers
+   (`Co-authored-by:` an assistant model or an assistant vendor address),
+   assistant session or share links, assistant signatures ("Generated/Verified
+   by" ChatGPT, GPT-n, Claude models, Codex or Copilot) and review-finding tags
+   (a parenthesised "review" followed by a finding code) are refused by the scanner in files and commit messages. Plain
+   tool names in prose are allowed; keep them out of commit messages anyway.
+3. Commits use the owner's GitHub noreply identity.
+
+A finding after a push means public history must be rewritten; that needs an
+explicit owner decision and a force-push.
+
 ## Local Git audit versus GitHub retention
 
 Run both checks with the owner's private patterns configured:
