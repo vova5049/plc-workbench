@@ -1,0 +1,41 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Do not attach PLC programs, GX projects, serial captures or logs from an installation you may not
+        publish. Remove names, addresses and serial numbers. Security problems: SECURITY.md (private report).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Compiler / IL / CSV import, Disassembler, Scan simulator, Programming port client, CLI, Publication scanners, Documentation]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: A minimal IL or DSL example is best.
+  - type: input
+    id: device
+    attributes:
+      label: Was a real PLC involved? Which model?
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: plc-workbench version or commit, Python version, OS, cable or adapter.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output (with private data removed)
+      render: text

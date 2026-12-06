@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest an improvement or an instruction to support
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you need and why?
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Source or evidence
+      description: Manual page, instruction code, or bench result. Remove names, addresses and serial numbers from installation data.
+  - type: textarea
+    id: idea
+    attributes:
+      label: Proposed solution
